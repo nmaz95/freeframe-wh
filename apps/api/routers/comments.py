@@ -1260,6 +1260,24 @@ def guest_comment(
 
     notes.append(_notify_parent_author_about_reply(db, parent, comment, asset, author_id))
 
+    # A top-level note from a client is the one comment the uploader is
+    # waiting for, and until now it reached nobody: the in-app, push and
+    # email paths all hang off this row. Same rule as create_comment (the
+    # uploader, unless they wrote it themselves); replies keep notifying the
+    # parent author only, as reply_to_comment does, so a reply to the
+    # uploader's own note is not announced twice.
+    if parent is None and asset.created_by and asset.created_by != author_id:
+        uploader = db.query(User).filter(User.id == asset.created_by).first()
+        if uploader and can_access_asset(db, asset, uploader):
+            note = Notification(
+                user_id=asset.created_by,
+                type=NotificationType.comment,
+                asset_id=asset.id,
+                comment_id=comment.id,
+            )
+            db.add(note)
+            notes.append(note)
+
     if body.annotation:
         annotation = Annotation(
             comment_id=comment.id,

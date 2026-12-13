@@ -1,3 +1,4 @@
+import logging
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -5,6 +6,8 @@ from typing import Optional
 import boto3
 from botocore.exceptions import ClientError
 from ..config import settings
+
+logger = logging.getLogger(__name__)
 
 
 def mail_is_configured(s=settings) -> bool:
@@ -29,6 +32,11 @@ class EmailService:
     def __init__(self):
         self.provider = settings.mail_provider
         self.from_address = settings.mail_from_address
+        # The transport error behind the last False from send_email, so the
+        # Celery task that retries can say why ("No route to host") instead of
+        # a bare "failed". One attempt per worker process at a time (prefork),
+        # so a single slot is enough.
+        self.last_error: Optional[BaseException] = None
 
     @property
     def from_name(self) -> str:
@@ -80,7 +88,8 @@ class EmailService:
             )
             return True
         except ClientError as e:
-            print(f"SES error: {e.response['Error']['Message']}")
+            self.last_error = e
+            logger.warning("SES error: %s", e.response['Error']['Message'])
             return False
     
     def _send_via_smtp(
@@ -117,7 +126,8 @@ class EmailService:
             server.quit()
             return True
         except Exception as e:
-            print(f"SMTP error: {e}")
+            self.last_error = e
+            logger.warning("SMTP error: %s", e)
             return False
     
     def send_email(
@@ -139,6 +149,7 @@ class EmailService:
         Returns:
             True if sent successfully, False otherwise
         """
+        self.last_error = None
         if self.provider == "ses":
             return self._send_via_ses(to_email, subject, html_body, text_body)
         elif self.provider == "smtp":

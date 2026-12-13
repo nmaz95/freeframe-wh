@@ -60,6 +60,18 @@ def _comment(db, asset, version, owner, parent=None):
     return c
 
 
+def _drain(db):
+    """Purge whatever the shared dev database already holds past retention.
+
+    The counts these tests assert are global: `_purge_soft_deleted` walks every
+    purgeable row, not only the ones a test created, and a developer's own
+    soft-deleted projects (or an earlier e2e run's) would be counted too. The
+    `real_db` session is one transaction rolled back at the end, so draining
+    here destroys nothing outside the test.
+    """
+    ct._purge_soft_deleted(db, ct.PurgeCounts())
+
+
 def test_purge_comment_removes_subtree_and_attachment_s3(real_db, monkeypatch):
     deleted = []
     monkeypatch.setattr(ct, "delete_object", lambda k: deleted.append(k))
@@ -323,6 +335,7 @@ def test_purge_soft_deleted_respects_retention_window(real_db, monkeypatch):
     monkeypatch.setattr(ct, "delete_object", lambda k: None)
     monkeypatch.setattr(ct, "delete_prefix", lambda k: None)
 
+    _drain(real_db)
     owner = _user(real_db)
     old = _project(real_db, owner, deleted_hours_ago=24 * 40)     # 40 days > 30 → purge
     recent = _project(real_db, owner, deleted_hours_ago=24 * 5)   # 5 days < 30 → keep
@@ -342,6 +355,7 @@ def test_purge_soft_deleted_purges_standalone_old_version(real_db, monkeypatch):
     monkeypatch.setattr(ct, "delete_object", lambda k: None)
     monkeypatch.setattr(ct, "delete_prefix", lambda k: None)
 
+    _drain(real_db)
     owner = _user(real_db)
     project = _project(real_db, owner)                    # live project
     asset = _asset(real_db, project, owner)               # live asset
@@ -369,6 +383,7 @@ def test_run_cleanup_returns_counts_and_stamps_retention(real_db, monkeypatch):
     monkeypatch.setattr(ct, "delete_object", lambda k: None)
     monkeypatch.setattr(ct, "delete_prefix", lambda k: None)
 
+    _drain(real_db)
     owner = _user(real_db)
     _project(real_db, owner, deleted_hours_ago=24 * 40)
 

@@ -55,13 +55,15 @@ def _committed_media_sum(db: Session):
 def instance_storage_used_bytes(db: Session) -> int:
     """Instance-wide committed storage in bytes — the single source of truth for both the
     member GET indicator and cap enforcement."""
-    return _committed_media_sum(db).scalar() or 0
+    return int(_committed_media_sum(db).scalar() or 0)
 
 
 def project_storage_used_bytes(db: Session, project_id) -> int:
     """Committed storage in bytes for a single project — same semantics as the instance-wide
     figure, so per-project and instance usage agree."""
-    return _committed_media_sum(db).filter(Asset.project_id == project_id).scalar() or 0
+    # SUM over a BIGINT comes back as Decimal from psycopg; the response schemas
+    # declare int and Pydantic warned on every project read until this cast.
+    return int(_committed_media_sum(db).filter(Asset.project_id == project_id).scalar() or 0)
 
 
 def storage_cap_error(db: Session, incoming_bytes: int) -> str | None:

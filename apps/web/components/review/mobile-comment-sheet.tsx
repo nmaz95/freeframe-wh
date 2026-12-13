@@ -243,6 +243,7 @@ export function MobileCommentSheet({
   // has already shrunk clear of the row — the two-play-button bug, live, under
   // the user's finger.
   const showTransport = currentTime !== '' && shown !== 'peek'
+  const gutter = keyboardInset > 0 ? null : 'pb-safe'
 
   return (
     <div
@@ -299,11 +300,16 @@ export function MobileCommentSheet({
         // past 56px to fit the safe-area gutter instead of shrinking its
         // content into it; only the trailing empty padding gets clipped by the
         // outer box's overflow-hidden, never the buttons or text.
-        className="relative flex min-h-14 shrink-0 touch-none select-none items-center gap-2 px-3"
-        // Inert until the app sets `viewport-fit=cover`: iOS resolves
-        // env(safe-area-inset-*) to 0 without it. Tracked in #340; kept here so
-        // the row is correct the moment that lands.
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        // The home-indicator gutter (`pb-safe`) belongs to whatever is the
+        // sheet's bottom edge: this row at `peek`, the composer once the sheet
+        // is open (the row is then at the top, and padding it only pushed the
+        // content down while the composer's buttons sat under the indicator).
+        // With the on-screen keyboard up the sheet rests on the keyboard, not
+        // on the indicator, so neither gets it.
+        className={cn(
+          'relative flex min-h-14 shrink-0 touch-none select-none items-center gap-2 px-3',
+          shown === 'peek' && gutter,
+        )}
       >
         <span
           aria-hidden="true"
@@ -343,7 +349,11 @@ export function MobileCommentSheet({
       {(shown === 'half' || shown === 'full') && (
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       )}
-      {shown !== 'peek' && composer}
+      {shown !== 'peek' && (
+        <div data-testid="sheet-composer" className={cn('shrink-0', gutter)}>
+          {composer}
+        </div>
+      )}
     </div>
   )
 }

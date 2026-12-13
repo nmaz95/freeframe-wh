@@ -299,3 +299,48 @@ def test_a_member_reply_still_notifies_a_parent_author_with_asset_access(real_db
 
     notification = real_db.query(Notification).filter(Notification.comment_id == reply.id).one()
     assert notification.user_id == owner.id
+
+
+def test_a_top_level_guest_comment_notifies_the_uploader(real_db, monkeypatch):
+    """The one comment the uploader is waiting for. Until this, a client's note
+    through a share link created no notification at all (replies and mentions
+    did), so nothing in-app, no push and no email ever told them."""
+    from apps.api.models.activity import Notification, NotificationType
+
+    owner, link, [(asset, _), _] = _seed(real_db, monkeypatch)
+
+    result = _guest_reply(link, None)(real_db)
+
+    notification = real_db.query(Notification).filter(
+        Notification.comment_id == result.id,
+    ).one()
+    assert notification.user_id == owner.id
+    assert notification.type == NotificationType.comment
+    assert notification.asset_id == asset.id
+
+
+def test_the_uploader_commenting_through_their_own_link_is_not_notified(real_db, monkeypatch):
+    from apps.api.models.activity import Notification
+
+    owner, link, _ = _seed(real_db, monkeypatch)
+
+    result = _guest_reply(link, None, current_user=owner)(real_db)
+
+    assert real_db.query(Notification).filter(
+        Notification.comment_id == result.id,
+    ).count() == 0
+
+
+def test_a_guest_reply_to_the_uploaders_note_is_announced_once(real_db, monkeypatch):
+    """Parent author and uploader are the same person here: one notification,
+    from the reply path, not a second one from the uploader path."""
+    from apps.api.models.activity import Notification
+
+    owner, link, [(asset, [v1, _]), _] = _seed(real_db, monkeypatch)
+    parent = _comment(real_db, asset, v1, owner)
+
+    result = _guest_reply(link, parent.id)(real_db)
+
+    assert real_db.query(Notification).filter(
+        Notification.comment_id == result.id,
+    ).count() == 1

@@ -480,9 +480,12 @@ export function AssetGrid({
           {/* Right group: action buttons passed from parent. The row wraps
               rather than clips: on a phone the Share, New Folder and Upload
               buttons used to run off the right edge, where no scroll reached
-              them. */}
+              them. (An earlier `max-sm:` horizontal scroller lived here; it
+              was dead while the raw `phone` screen disabled `max-*`, and once
+              those came back it hid Upload past the edge again with no
+              visible scrollbar. Wrapping is the layout that was shipped.) */}
           {actions && (
-            <div className="flex items-center gap-2 max-sm:w-full max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden max-sm:[&>*]:shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
               {actions}
             </div>
           )}

@@ -37,7 +37,12 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
             ref={ref}
             type={isPassword && showPassword ? 'text' : type}
             className={cn(
-              'flex h-10 w-full rounded-md border border-border bg-bg-secondary px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary',
+              // 16px on a touch device: iOS Safari zooms the page into any
+              // focused field under that, and this Input is the login code,
+              // the rename field and every settings form. The compact 14px
+              // only under (hover: hover), never a width breakpoint — a
+              // landscape phone is wider than md. Same guard as #324.
+              'flex h-10 w-full rounded-md border border-border bg-bg-secondary px-3 py-2 text-[16px] [@media(hover:hover)]:text-sm text-text-primary placeholder:text-text-tertiary',
               'transition-all duration-150 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20',
               'disabled:cursor-not-allowed disabled:opacity-50',
               icon && 'pl-9',

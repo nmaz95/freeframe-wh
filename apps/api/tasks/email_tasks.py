@@ -34,11 +34,24 @@ def render_template(template_name: str, **context) -> str:
     return template.render(**context)
 
 
+class EmailSendError(RuntimeError):
+    """The mailer answered False: the transport failed and the task should retry."""
+
+
 def _send_email(to_email: str, subject: str, html_body: str, text_body: Optional[str] = None) -> bool:
-    """Send email using the email service."""
+    """Send email using the email service.
+
+    Raises EmailSendError, carrying the transport's own message, when the
+    service reports a failure: every task below catches it and retries, and
+    the exception is what Celery logs when the retries run out, so "No route
+    to host" has to be in it rather than only in a worker warning line.
+    """
     # Import here to avoid circular imports
     from ..services.email_service import email_service
-    return email_service.send_email(to_email, subject, html_body, text_body)
+    if email_service.send_email(to_email, subject, html_body, text_body):
+        return True
+    reason = email_service.last_error
+    raise EmailSendError(f"Email to {to_email} failed: {reason or 'mailer returned False'}")
 
 
 # ============================================================================

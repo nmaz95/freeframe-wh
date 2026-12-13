@@ -284,6 +284,31 @@ describe('MobileCommentSheet', () => {
     expect(screen.getByTestId('mobile-comment-sheet')).toHaveStyle({ bottom: '0px' })
   })
 
+  // The home-indicator gutter belongs to the sheet's bottom edge: the handle
+  // row at peek, the composer once open. Padding the handle in every state
+  // (the old behaviour) left the composer's send row under the indicator on
+  // every iPhone with one, and pushed the open sheet's content down for
+  // nothing.
+  it('pads the handle row above the home indicator at peek', () => {
+    renderSheet({ state: 'peek' })
+    expect(screen.getByTestId('sheet-handle').className.split(/\s+/)).toContain('pb-safe')
+    expect(screen.queryByTestId('sheet-composer')).toBeNull()
+  })
+
+  it('moves the gutter to the composer once the sheet is open', () => {
+    renderSheet({ state: 'half' })
+    expect(screen.getByTestId('sheet-handle').className.split(/\s+/)).not.toContain('pb-safe')
+    const composer = screen.getByTestId('sheet-composer')
+    expect(composer.className.split(/\s+/)).toContain('pb-safe')
+    expect(composer).toContainElement(screen.getByTestId('composer-body'))
+  })
+
+  it('drops the gutter while the on-screen keyboard holds the sheet up', () => {
+    stubVisualViewport(500)
+    renderSheet({ state: 'compose' })
+    expect(screen.getByTestId('sheet-composer').className.split(/\s+/)).not.toContain('pb-safe')
+  })
+
   it('uses fixed positioning when asked, absolute by default', () => {
     const { unmount } = renderSheet({ state: 'peek' })
     expect(screen.getByTestId('mobile-comment-sheet').className).toContain('absolute')
