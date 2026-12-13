@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
-import { MobileCommentSheet, PEEK_PX, type SheetState } from '../mobile-comment-sheet'
+import { MobileCommentSheet, PEEK_PX, PEEK_BAND_CLASS, type SheetState } from '../mobile-comment-sheet'
 
 // The sheet resolves `half`/`full` against its positioned ancestor's
 // clientHeight, which jsdom reports as 0, so it falls back to
@@ -239,10 +239,45 @@ describe('MobileCommentSheet', () => {
   })
 
   it('exports the peek height the consumers reserve as a bottom inset', () => {
-    // The wrappers reserve this band with `pb-14` (3.5rem = 56px) so the sheet
-    // never covers the transport row, and subtract it from the media shift.
+    // The wrappers reserve this band (3.5rem = 56px, plus the home indicator
+    // the sheet adds to itself) so the sheet never covers the transport row.
     // Both are hard-coded against this constant; if it moves, they must too.
     expect(PEEK_PX).toBe(56)
+    // The review page and the share screen spell this class out (their tests
+    // mock this module), so the constant here is what keeps them honest.
+    expect(PEEK_BAND_CLASS).toBe('pb-[calc(3.5rem+env(safe-area-inset-bottom))]')
+  })
+
+  // A 56px sheet at bottom:0 put its handle inside the 34px home-indicator
+  // band on every iPhone with one. The sheet now reads env(safe-area-inset-
+  // bottom) off a probe and grows by it, reporting the grown height so the
+  // consumer's stage cap stays exact.
+  function withInset(px: number) {
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get() {
+        return (this as HTMLElement).dataset.testid === 'sheet-inset-probe' ? px : 0
+      },
+    })
+    fireEvent(window, new Event('resize'))
+  }
+
+  it('grows by the measured home-indicator inset at peek and reports the grown height', () => {
+    const { onHeightChange } = renderSheet({ state: 'peek' })
+    withInset(34)
+    const sheet = screen.getByTestId('mobile-comment-sheet')
+    expect(sheet).toHaveStyle({ height: '90px' })
+    expect(onHeightChange).toHaveBeenLastCalledWith(90)
+    withInset(0)
+  })
+
+  it('drops the inset while the on-screen keyboard holds the sheet up', () => {
+    stubVisualViewport(500)
+    const { onHeightChange } = renderSheet({ state: 'compose' })
+    withInset(34)
+    expect(screen.getByTestId('mobile-comment-sheet')).toHaveStyle({ height: '220px' })
+    expect(onHeightChange).toHaveBeenLastCalledWith(220)
+    withInset(0)
   })
 
   it('reports its pixel height, and the peek height yields a zero media shift', () => {

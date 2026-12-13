@@ -671,7 +671,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             href={projectFolderHref(asset.project_id, asset.folder_id)}
             aria-label={asset.folder_id ? 'Back to folder' : 'Back to project'}
             title={asset.folder_id ? 'Back to folder' : 'Back to project'}
-            className="flex items-center justify-center h-7 w-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors shrink-0"
+            className="flex items-center justify-center h-7 w-7 phone:h-9 phone:w-9 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors shrink-0"
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
@@ -732,7 +732,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               <button
                 onClick={() => prevAsset && navigateAsset(prevAsset.id)}
                 disabled={!prevAsset}
-                className="flex items-center justify-center h-7 w-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                className="flex items-center justify-center h-7 w-7 phone:h-9 phone:w-9 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                 title="Previous asset (←)"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -743,7 +743,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               <button
                 onClick={() => nextAsset && navigateAsset(nextAsset.id)}
                 disabled={!nextAsset}
-                className="flex items-center justify-center h-7 w-7 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                className="flex items-center justify-center h-7 w-7 phone:h-9 phone:w-9 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                 title="Next asset (→)"
               >
                 <ChevronRight className="h-4 w-4" />
@@ -826,7 +826,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               useSheet ? setSheetState((st) => (st === 'peek' ? 'half' : 'peek')) : setSidebarOpen((p) => !p)
             }
             className={cn(
-              'flex items-center justify-center h-8 w-8 rounded-md transition-colors',
+              'flex items-center justify-center h-8 w-8 phone:h-9 phone:w-9 rounded-md transition-colors',
               sidebarOpen
                 ? 'bg-bg-hover text-text-primary'
                 : 'text-text-tertiary hover:text-text-primary hover:bg-bg-hover',
@@ -861,13 +861,15 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
         <CompareOverlay asset={asset} versions={versions} rightVersion={currentVersion} onClose={closeCompare} canComment={canComment} canModerate={canModerate} />
       ) : (
       <>
-      {/* pb-14 (3.5rem = PEEK_PX) reserves the sheet's peek band so the
+      {/* PEEK_BAND_CLASS (3.5rem = PEEK_PX, plus the home indicator) reserves the sheet's peek band so the
           player's transport row stays on screen and tappable underneath it.
           Without it the media column runs to the bottom and the sheet, which
           is opaque and present in every state, sits on those controls. */}
       <div
         ref={reviewRootRef}
-        className={cn("relative flex flex-1 overflow-hidden min-h-0", useSheet && "pb-14")}
+        // The literal, not the sheet's PEEK_BAND_CLASS export: several tests mock
+        // that module with only the component. The sheet's own test pins the two equal.
+        className={cn("relative flex flex-1 overflow-hidden min-h-0", useSheet && "pb-[calc(3.5rem+env(safe-area-inset-bottom))]")}
       >
         {/* Left: viewer column */}
         <div
@@ -904,7 +906,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             Below that the same nodes go into MobileCommentSheet instead, so the
             panel keeps the video in view rather than covering it. */}
         {sidebarOpen && !useSheet && (
-          <div className="w-full md:w-[360px] absolute inset-y-0 right-0 z-20 md:static md:inset-auto max-md:landscape:static max-md:landscape:inset-auto max-md:landscape:w-[45%] max-md:landscape:max-w-[360px] flex flex-col border-l-0 md:border-l max-md:landscape:border-l border-border bg-bg-secondary shrink-0 animate-in slide-in-from-right-2 duration-150">
+          <div className="w-full md:w-[360px] absolute inset-y-0 right-0 z-20 md:static md:inset-auto max-md:landscape:static max-md:landscape:inset-auto max-md:landscape:w-[45%] max-md:landscape:max-w-[360px] flex flex-col border-l-0 md:border-l max-md:landscape:border-l phone:pb-safe border-border bg-bg-secondary shrink-0 animate-in slide-in-from-right-2 duration-150">
             {panelTabs}
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
               {activeTab === 'comments' ? (

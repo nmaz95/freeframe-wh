@@ -493,15 +493,17 @@ export function VideoPlayer({
           // min-h, not h: the row carries its own safe-area padding below, and a
           // fixed height would let that padding eat into the 44px buttons rather
           // than growing the row.
-          compact ? "min-h-12 gap-1 px-3" : "h-12 px-4",
+          // `phone:` covers landscape too: a phone held sideways is wider than
+          // `sm`, keeps the full row, and still has a home indicator under it.
+          compact ? "min-h-12 gap-1 px-3" : "h-12 px-4 phone:h-auto phone:min-h-12",
+          "phone:pb-safe",
         )}
-        style={compact ? { paddingBottom: "env(safe-area-inset-bottom)" } : undefined}
       >
         {/* Left: Play, Loop, Speed, Volume */}
         <div className="flex items-center gap-2">
           <button
             onClick={togglePlay}
-            className={cn("flex items-center justify-center rounded text-text-primary hover:bg-bg-hover transition-colors", compact ? "h-11 w-11" : "h-7 w-7")}
+            className={cn("flex items-center justify-center rounded text-text-primary hover:bg-bg-hover transition-colors", compact ? "h-11 w-11" : "h-7 w-7 phone:h-11 phone:w-11")}
             aria-label={isPlaying ? "Pause" : "Play"}
           >
             {isPlaying ? (
@@ -516,7 +518,7 @@ export function VideoPlayer({
             <button
               onClick={() => setLoop((p) => !p)}
               className={cn(
-                "flex h-7 w-7 items-center justify-center rounded transition-colors",
+                "flex h-7 w-7 phone:h-11 phone:w-11 items-center justify-center rounded transition-colors",
                 loop
                   ? "text-accent bg-accent/10"
                   : "text-text-tertiary hover:text-text-secondary hover:bg-bg-hover",
@@ -536,7 +538,7 @@ export function VideoPlayer({
   
             <button
               onClick={toggleMute}
-              className="flex h-7 w-7 items-center justify-center rounded text-text-tertiary hover:text-text-secondary hover:bg-bg-hover transition-colors"
+              className="flex h-7 w-7 phone:h-11 phone:w-11 items-center justify-center rounded text-text-tertiary hover:text-text-secondary hover:bg-bg-hover transition-colors"
               aria-label={isMuted ? "Unmute" : "Mute"}
             >
               {isMuted || volume === 0 ? (
@@ -710,7 +712,7 @@ export function VideoPlayer({
           {/* Fullscreen */}
           <button
             onClick={handleFullscreen}
-            className={cn("flex items-center justify-center rounded text-text-tertiary hover:text-text-primary hover:bg-bg-hover transition-colors", compact ? "h-11 w-11" : "h-7 w-7")}
+            className={cn("flex items-center justify-center rounded text-text-tertiary hover:text-text-primary hover:bg-bg-hover transition-colors", compact ? "h-11 w-11" : "h-7 w-7 phone:h-11 phone:w-11")}
             aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
           >
             {isFullscreen ? (

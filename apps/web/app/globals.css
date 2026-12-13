@@ -260,4 +260,22 @@
   /* Room for the phone tab bar at the bottom of a scrolling page: its height
    * plus the home-indicator inset. Zero wherever the bar is not rendered. */
   .pb-tabbar { padding-bottom: calc(var(--ff-tabbar, 0px) + env(safe-area-inset-bottom)); }
+
+  /* A 44px hit area for a control that has to stay small on screen (a card's
+   * 20px checkbox and menu dots), drawn as an invisible pseudo-element centred
+   * on it, on touch devices only. The element must be positioned (`relative`
+   * or `absolute`) so the pseudo-element is centred on it and not on an
+   * ancestor. Neighbours closer than 44px share the overlap: the later one in
+   * the DOM wins there, which is why this is for isolated controls. */
+  @media (pointer: coarse) {
+    .ff-tap::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+      transform: translate(-50%, -50%);
+    }
+  }
 }

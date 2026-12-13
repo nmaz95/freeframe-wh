@@ -40,6 +40,9 @@ export interface MobileCommentSheetProps {
  * transport row ended up permanently behind the sheet.
  */
 export const PEEK_PX = 56
+/** The band the consumers reserve under the media: PEEK_PX plus the home
+ *  indicator, since the sheet draws itself that much taller (see insetPx). */
+export const PEEK_BAND_CLASS = 'pb-[calc(3.5rem+env(safe-area-inset-bottom))]'
 
 /** Handle row + composer, and the drawing toolbar beneath it when marking up a
  *  frame. No comment list at this height, which is the point: someone drawing
@@ -94,6 +97,12 @@ export function MobileCommentSheet({
   const [rootHeight, setRootHeight] = React.useState(() =>
     typeof window === 'undefined' ? 0 : window.innerHeight,
   )
+  /** env(safe-area-inset-bottom) in px, read off a probe element: the sheet is
+   *  sized in JS, and a 56px sheet at bottom:0 put its handle inside the home
+   *  indicator band. Added to every rendered and reported height while the
+   *  keyboard is closed; with it open the sheet rests on the keyboard. */
+  const probeRef = React.useRef<HTMLSpanElement>(null)
+  const [insetPx, setInsetPx] = React.useState(0)
   /** Non-null only while a drag is in flight. */
   const [liveHeight, setLiveHeight] = React.useState<number | null>(null)
 
@@ -114,6 +123,7 @@ export function MobileCommentSheet({
           ? null
           : ((el?.offsetParent as HTMLElement | null) ?? el?.parentElement ?? null)
       setRootHeight(box?.clientHeight || window.innerHeight)
+      setInsetPx(probeRef.current?.offsetHeight ?? 0)
     }
     measure()
     window.addEventListener('resize', measure)
@@ -128,10 +138,14 @@ export function MobileCommentSheet({
   )
   const maxHeight = heightFor(snapTargets[snapTargets.length - 1], rootHeight)
   const height = liveHeight ?? heightFor(state, rootHeight)
+  // The drag and snap maths stay in content px; the gutter is added once, here,
+  // so the box drawn and the height the consumer reserves against agree.
+  const gutterPx = keyboardInset > 0 ? 0 : insetPx
+  const renderedHeight = height + gutterPx
 
   React.useEffect(() => {
-    onHeightChange(height)
-  }, [height, onHeightChange])
+    onHeightChange(renderedHeight)
+  }, [renderedHeight, onHeightChange])
 
   const nearestState = React.useCallback(
     (px: number): SheetState =>
@@ -258,13 +272,19 @@ export function MobileCommentSheet({
         'ff-glass-heavy inset-x-0 bottom-0 z-40 flex flex-col overflow-hidden rounded-t-[28px] border-t border-white/10',
       )}
       style={{
-        height,
+        height: renderedHeight,
         // `bottom`, not a transform: the content box must shrink with the
         // keyboard so CommentPanel keeps scrolling correctly.
         bottom: keyboardInset,
         transition: liveHeight === null ? 'height 200ms ease, bottom 200ms ease' : 'none',
       }}
     >
+      <span
+        ref={probeRef}
+        aria-hidden="true"
+        data-testid="sheet-inset-probe"
+        className="pointer-events-none absolute left-0 top-0 h-0 w-0 pb-safe"
+      />
       <div
         data-testid="sheet-handle"
         role="button"

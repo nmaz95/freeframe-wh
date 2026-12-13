@@ -92,6 +92,22 @@ describe('the transport row below sm', () => {
     expect(screen.getByLabelText('Play').className).toContain('h-7')
   })
 
+  it('keeps 44px targets and the home-indicator gutter on a phone held sideways', () => {
+    // 852px wide is above sm, so the row is the full desktop one, but the
+    // device is still a phone with a home indicator under the row: the
+    // `phone:` variant (coarse pointer below lg) carries both.
+    stubWidth(852)
+    render(<VideoPlayer {...props} />)
+    const play = screen.getByLabelText('Play').className.split(/\s+/)
+    expect(play).toContain('h-7')
+    expect(play).toContain('phone:h-11')
+    expect(play).toContain('phone:w-11')
+    const row = screen.getByLabelText('Play').closest('.border-t') as HTMLElement
+    expect(row.className.split(/\s+/)).toContain('phone:pb-safe')
+    expect(row.className.split(/\s+/)).toContain('phone:min-h-12')
+    expect(screen.getByLabelText('Enter fullscreen').className.split(/\s+/)).toContain('phone:h-11')
+  })
+
   it('gives the fullscreen button the same 44px target when compact, and 28px when not', () => {
     stubWidth(390)
     const { unmount } = render(<VideoPlayer {...props} />)

@@ -335,11 +335,11 @@ function ShareReviewInner({
       </div>
 
       {/* Main: viewer + sidebar */}
-      {/* pb-14 reserves the sheet's peek band so the player's own transport
+      {/* PEEK_BAND_CLASS reserves the sheet's peek band (plus the home indicator) so the player's own transport
           row stays on screen and tappable underneath it. */}
       <div
         ref={reviewRootRef}
-        className={`relative flex flex-1 overflow-hidden min-h-0 ${useSheet ? 'pb-14' : ''}`}
+        className={`relative flex flex-1 overflow-hidden min-h-0 ${useSheet ? 'pb-[calc(3.5rem+env(safe-area-inset-bottom))]' : ''}`}
       >
         {/* Media viewer — reuses project components */}
         <div
@@ -384,7 +384,7 @@ function ShareReviewInner({
         {/* Right sidebar. A column beside the media above `md` and on a
             landscape phone; below that the same nodes go into the sheet. */}
         {sidebarOpen && !useSheet && (
-          <div className="w-full md:w-[360px] absolute inset-y-0 right-0 z-20 md:static md:inset-auto max-md:landscape:static max-md:landscape:inset-auto max-md:landscape:w-[45%] max-md:landscape:max-w-[360px] flex flex-col border-l-0 md:border-l max-md:landscape:border-l border-border bg-bg-secondary shrink-0">
+          <div className="w-full md:w-[360px] absolute inset-y-0 right-0 z-20 md:static md:inset-auto max-md:landscape:static max-md:landscape:inset-auto max-md:landscape:w-[45%] max-md:landscape:max-w-[360px] flex flex-col border-l-0 md:border-l max-md:landscape:border-l phone:pb-safe border-border bg-bg-secondary shrink-0">
             {panelTabs}
             {activeTab === 'comments' && (
               <>
