@@ -19,6 +19,9 @@ class ActivityAction(str, PyEnum):
     approved = "approved"
     rejected = "rejected"
     status_changed = "status_changed"
+    changes_requested = "changes_requested"
+    verdict_removed = "verdict_removed"
+    verdict_cleared = "verdict_cleared"
 
 class NotificationType(str, PyEnum):
     mention = "mention"
@@ -60,5 +63,9 @@ class Notification(Base):
     # A snapshot of what the notification said (a status name and colour),
     # so a later rename or delete does not rewrite history.
     payload: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    # Who did it and what they did, for notifications that have an actor (a verdict
+    # today). Null on every other type, which render as before.
+    actor_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    detail: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     read: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -1,7 +1,9 @@
 'use client'
 
+import { assetDisplayName } from '@/lib/file-kinds'
 import * as React from 'react'
-import { X, Download, MoreHorizontal, Layers, Share2, Trash2, FolderInput, FolderIcon, Check, Minus, Film, Music, Image as ImageIcon, Images, CloudUpload } from 'lucide-react'
+import { X, Download, MoreHorizontal, Layers, Share2, Trash2, FolderInput, FolderIcon, Check, Minus, CloudUpload } from 'lucide-react'
+import { AssetTypeIcon } from '@/components/shared/file-type-icon'
 import { cn, formatBytes } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Avatar } from '@/components/shared/avatar'
@@ -34,13 +36,6 @@ function itemKey(kind: ItemKind, id: string): string {
   return `${kind}:${id}`
 }
 
-const assetTypeIcons: Record<string, React.ElementType> = {
-  video: Film,
-  audio: Music,
-  image: ImageIcon,
-  image_carousel: Images,
-}
-
 interface AssetGridProps {
   assets: Asset[]
   projectId: string
@@ -48,6 +43,8 @@ interface AssetGridProps {
   assignees?: Record<string, User>
   thumbnails?: Record<string, string>
   versionCounts?: Record<string, number>
+  /** Length in seconds of each video or audio asset's latest version, by asset id. */
+  durations?: Record<string, number>
   authorNames?: Record<string, string>
   fileSizes?: Record<string, number>
   selectedAssetId?: string | null
@@ -140,6 +137,7 @@ export function AssetGrid({
   assignees = {},
   thumbnails = {},
   versionCounts = {},
+  durations = {},
   authorNames = {},
   fileSizes = {},
   selectedAssetId,
@@ -530,7 +528,7 @@ export function AssetGrid({
                     className={cn(
                       'absolute top-2 left-2 z-10 h-5 w-5 rounded border flex items-center justify-center transition-all',
                       isFolderSelected
-                        ? 'bg-accent border-accent text-white opacity-100'
+                        ? 'bg-accent border-accent text-accent-foreground opacity-100'
                         // Visible on touch (no hover to reveal it); on a hover
                         // device it appears with the pointer, as before.
                         : 'bg-black/40 border-white/30 text-transparent [@media(hover:hover)]:opacity-0 group-hover/folder:opacity-100',
@@ -602,6 +600,8 @@ export function AssetGrid({
                 projectId={projectId}
                 versionCount={versionCounts[asset.id]}
                 commentCount={asset.comment_count}
+                duration={durations[asset.id]}
+                verdictSummary={asset.verdict_summary}
                 assignee={asset.assignee_id ? assignees[asset.assignee_id] : null}
                 authorName={authorNames[asset.created_by]}
                 folderPath={asset.folder_id ? folderPaths?.[asset.folder_id] : undefined}
@@ -717,7 +717,7 @@ export function AssetGrid({
                     <div className={cn(
                       'h-4 w-4 rounded border flex items-center justify-center transition-all',
                       isFolderSelected
-                        ? 'bg-accent border-accent text-white'
+                        ? 'bg-accent border-accent text-accent-foreground'
                         : 'bg-black/40 border-white/40 text-transparent',
                     )}>
                       {isFolderSelected && <Check className="h-2.5 w-2.5" />}
@@ -775,7 +775,6 @@ export function AssetGrid({
             const versionCount = versionCounts[asset.id]
             const author = authorNames[asset.created_by]
             const folderPath = asset.folder_id ? folderPaths?.[asset.folder_id] : undefined
-            const TypeIcon = assetTypeIcons[asset.asset_type] ?? ImageIcon
             const status = statusFor ? statusFor(asset) : null
             const assetMenu = (
               <AssetMenuItems
@@ -809,7 +808,7 @@ export function AssetGrid({
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={thumb} alt={asset.name} className="h-full w-full object-cover" />
                   ) : (
-                    <TypeIcon className="h-6 w-6 text-text-tertiary/60" />
+                    <AssetTypeIcon asset={asset} className="h-6 w-6 text-text-tertiary/60" />
                   )}
                   <button
                     className={cn(
@@ -821,7 +820,7 @@ export function AssetGrid({
                     <div className={cn(
                       'h-4 w-4 rounded border flex items-center justify-center transition-all',
                       selectedAssetIds.has(asset.id)
-                        ? 'bg-accent border-accent text-white'
+                        ? 'bg-accent border-accent text-accent-foreground'
                         : 'bg-black/40 border-white/40 text-transparent',
                     )}>
                       {selectedAssetIds.has(asset.id) && <Check className="h-2.5 w-2.5" />}
@@ -831,7 +830,7 @@ export function AssetGrid({
                 {/* Name + status, and the folder while a status filter flattens them */}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
-                    <p className="text-sm font-medium text-text-primary truncate leading-snug">{asset.name}</p>
+                    <p className="text-sm font-medium text-text-primary truncate leading-snug">{assetDisplayName(asset)}</p>
                     {status && <StatusBadge status={status} className="hidden sm:inline-flex shrink-0" />}
                   </div>
                   {folderPath && (

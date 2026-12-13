@@ -1,7 +1,25 @@
 from celery import Celery
 from celery.schedules import crontab
+from celery.signals import worker_process_init
 from kombu import Queue
 from kombu.exceptions import OperationalError
+
+
+@worker_process_init.connect
+def _reset_db_pool_after_fork(**_kwargs):
+    """Give each prefork child its own database connections.
+
+    The pool is created in the parent, and any connection it already holds is
+    copied into every forked child, where two processes would then share one
+    socket. dispose(close=False) drops the inherited connections without closing
+    them (closing would tear down the parent's) so the child opens fresh ones.
+    This is SQLAlchemy's documented pattern for multiprocessing.
+    """
+    try:
+        from ..database import engine
+    except ImportError:
+        from database import engine
+    engine.dispose(close=False)
 
 try:
     from ..config import settings
@@ -20,6 +38,8 @@ celery_app = Celery(
         "apps.api.tasks.cleanup_tasks",
         "apps.api.tasks.drive_tasks",
         "apps.api.tasks.push_tasks",
+        "apps.api.tasks.storage_tasks",
+        "apps.api.tasks.webhook_tasks",
     ],
 )
 
@@ -46,6 +66,7 @@ celery_app.conf.update(
         Queue("email_low"),    # Mentions, comments, push - can be delayed
         Queue("maintenance"),  # Housekeeping - long, I/O heavy, latency-insensitive
         Queue("delivery"),     # Copies to Google Drive - network-bound, can run for a long time
+        Queue("webhooks"),     # Outgoing webhook deliveries - retried, can wait
     ),
     task_default_queue="default",
     # Route tasks to queues.
@@ -61,6 +82,8 @@ celery_app.conf.update(
         "cleanup_soft_deleted": {"queue": "maintenance"},
         "requeue_stuck_processing": {"queue": "maintenance"},
         "sweep_orphan_s3": {"queue": "maintenance"},
+        # A listing per unmeasured version: long, I/O heavy, latency-insensitive.
+        "backfill_media_derived_size": {"queue": "maintenance"},
         # Not housekeeping: this one is dispatched from a request handler and
         # is a full FFmpeg re-encode, so it belongs with the other transcoding
         # work rather than behind an hour-long bucket sweep.
@@ -68,6 +91,10 @@ celery_app.conf.update(
         # Streams an original from storage to Google Drive: hours for a big
         # master, and nothing to do with the CPU, so not behind the encoders.
         "apps.api.tasks.drive_tasks.*": {"queue": "delivery"},
+        # Its own queue, consumed by the `webhook_worker` service alone, so a slow
+        # or dead endpoint never holds a transcode, an email, or a housekeeping
+        # slot and the queue can be scaled apart.
+        "apps.api.tasks.webhook_tasks.*": {"queue": "webhooks"},
         "apps.api.tasks.email_tasks.send_magic_code_email": {"queue": "email_high"},
         "apps.api.tasks.email_tasks.send_invite_email": {"queue": "email_high"},
         "apps.api.tasks.email_tasks.send_mention_email": {"queue": "email_low"},

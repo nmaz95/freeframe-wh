@@ -1,5 +1,6 @@
 "use client";
 
+import { AuthBootstrap } from "@/components/auth/auth-bootstrap";
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
@@ -22,6 +23,10 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
+  return <AuthBootstrap><DashboardShell>{children}</DashboardShell></AuthBootstrap>;
+}
+
+function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(true);
   const [commandOpen, setCommandOpen] = React.useState(false);
@@ -34,6 +39,11 @@ export default function DashboardLayout({
   // The asset viewer renders its own top bar, carrying both the header's role
   // and the attribution credit, so the shell supplies neither here.
   const isAssetViewer = /\/projects\/[^/]+\/assets\/[^/]+/.test(pathname);
+
+  // Settings is a full page of its own: it draws its own "Back to projects"
+  // link and section tabs, so the rail and the header (whose breadcrumb would
+  // repeat those tabs) stay out. `/projects/<id>/settings` is not this.
+  const isSettings = pathname === "/settings" || pathname.startsWith("/settings/");
 
   React.useEffect(() => {
     fetchUser();
@@ -69,22 +79,25 @@ export default function DashboardLayout({
           shell takes their place: a capsule header floating over the page and
           a tab bar along the bottom edge. Both shells stay mounted and CSS
           picks one, so a rotation or a resize never remounts the page. The
-          asset viewer renders its own chrome in either case. */}
-      <div className="contents phone:hidden">
-        <Sidebar
-          collapsed={sidebarCollapsed}
-          onToggle={() => setSidebarCollapsed((c) => !c)}
-        />
-      </div>
+          asset viewer renders its own chrome in either case; Settings draws
+          its own section tabs, so the desktop rail and header stay out there. */}
+      {!isSettings && (
+        <div className="contents phone:hidden">
+          <Sidebar
+            collapsed={sidebarCollapsed}
+            onToggle={() => setSidebarCollapsed((c) => !c)}
+          />
+        </div>
+      )}
 
       {/* Main content area */}
       <main
         className={cn(
           "relative flex flex-1 flex-col overflow-hidden transition-[margin] duration-200 ease-spring phone:ml-0",
-          sidebarCollapsed ? "ml-[52px]" : "ml-[220px]",
+          isSettings ? "ml-0" : sidebarCollapsed ? "ml-[52px]" : "ml-[220px]",
         )}
       >
-        {!isAssetViewer && (
+        {!isAssetViewer && !isSettings && (
           <div className="contents phone:hidden">
             <Header onSearchOpen={() => setCommandOpen(true)} />
           </div>

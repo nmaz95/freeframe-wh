@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { Notification } from '@/types'
 import { api } from '@/lib/api'
+import { VERDICTS_UI } from '@/lib/verdicts'
 
 interface NotificationState {
   notifications: Notification[]
@@ -20,7 +21,11 @@ export const useNotificationStore = create<NotificationState>()((set, get) => ({
   fetchNotifications: async () => {
     set({ isLoading: true })
     try {
-      const notifications = await api.get<Notification[]>('/me/notifications')
+      // Verdict notifications are left out while the verdict UI is off: the
+      // asset statuses are this instance's review workflow, and a bell that
+      // says "approved" for something no screen shows would only confuse.
+      const notifications = (await api.get<Notification[]>('/me/notifications'))
+        .filter((n) => VERDICTS_UI || n.type !== 'approval')
       const unreadCount = notifications.filter((n) => !n.read).length
       set({ notifications, unreadCount })
     } catch {

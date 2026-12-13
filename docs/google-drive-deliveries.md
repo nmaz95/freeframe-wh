@@ -44,7 +44,7 @@ under a shared "Deliveries" folder with one subfolder per client.
   Drive folder the file went to and the file itself (the file's link is the one
   Drive returns; the folder's is built from the folder's id). They are there
   to paste into a mail or a chat. The dialog then offers to move the asset to
-  a status named **Delivered**, if one exists (Admin Dashboard → Statuses).
+  a status named **Delivered**, if one exists (Settings → Instance → Statuses).
   That move is a normal status change: the people the status notifies are told.
 
 ## Setting it up (Google Cloud Console)

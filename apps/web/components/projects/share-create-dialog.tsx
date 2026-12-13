@@ -1,5 +1,6 @@
 'use client'
 
+import { FileTypeIcon } from '@/components/shared/file-type-icon'
 import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
@@ -18,6 +19,7 @@ import {
   ChevronLeft,
   ChevronDown,
   MessageSquare,
+  CheckCircle2,
   Download,
   Key,
   Clock,
@@ -32,12 +34,15 @@ import { Button } from '@/components/ui/button'
 import { CopyAnnouncer, CopyButton, useCopyStatus } from '@/components/shared/copy-button'
 import { api } from '@/lib/api'
 import { SHARE_PASSWORD_TOO_LONG, sharePasswordTooLong } from '@/lib/share-password'
+import { permissionForApprovals, permissionForComments, togglesFrom } from '@/lib/share-permission'
+import { VERDICTS_UI } from '@/lib/verdicts'
+import { appearanceFromDefaults, expiryDateFromDays, useShareLinkDefaults } from '@/lib/share-link-defaults'
 import {
   ShareAppearanceFields,
   DEFAULT_SHARE_APPEARANCE,
   appearanceFromView,
 } from '@/components/projects/share-appearance-fields'
-import type { AssetResponse, Folder, ShareLink, ShareLinkAppearance } from '@/types'
+import type { AssetResponse, Folder, ShareLink, ShareLinkAppearance, ShareLinkDefaults, SharePermission } from '@/types'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -73,6 +78,7 @@ interface CreatedShareResult {
   assetId?: string | null
   folderId?: string | null
   projectId?: string | null
+  short_code?: string | null
 }
 
 // ─── Asset type icon helper ──────────────────────────────────────────────────
@@ -85,6 +91,8 @@ function AssetTypeIcon({ type, className }: { type: string; className?: string }
       return <Music className={className} />
     case 'image_carousel':
       return <Images className={className} />
+    case 'file':
+      return <FileTypeIcon kind="generic" className={className} />
     case 'image':
     default:
       return <Image className={className} />
@@ -93,10 +101,9 @@ function AssetTypeIcon({ type, className }: { type: string; className?: string }
 
 // ─── Share URL helper ────────────────────────────────────────────────────────
 
-function buildShareUrl(token: string): string {
-  return typeof window !== 'undefined'
-    ? `${window.location.origin}${withBasePath(`/share/${token}`)}`
-    : withBasePath(`/share/${token}`)
+function buildShareUrl(token: string, shortCode?: string | null): string {
+  const path = withBasePath(shortCode ? `/s/${shortCode}` : `/share/${token}`)
+  return typeof window !== 'undefined' ? `${window.location.origin}${path}` : path
 }
 
 // ─── Share Invite Input (autocomplete for user search) ──────────────────────
@@ -237,11 +244,38 @@ function ShareInviteInput({ token, shareLink }: { token: string; shareLink: { as
   )
 }
 
+// ─── Allow approvals row ─────────────────────────────────────────────────────
+
+/** The approvals switch under Comments. It carries a name and a description, since a client choosing it should know what it lets people do. */
+function AllowApprovalsRow({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+  const id = React.useId()
+  return (
+    <div className="flex items-center justify-between gap-3 py-2.5">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <CheckCircle2 className="h-4 w-4 shrink-0 text-text-tertiary" />
+        <div className="min-w-0">
+          <p id={`${id}-label`} className="text-sm text-text-primary">Allow approvals</p>
+          <p id={`${id}-desc`} className="text-2xs text-text-tertiary">Let viewers approve, ask for changes or reject</p>
+        </div>
+      </div>
+      <Switch.Root
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-desc`}
+        className="w-9 h-5 shrink-0 rounded-full relative bg-bg-tertiary border border-border data-[state=checked]:bg-accent transition-colors"
+      >
+        <Switch.Thumb className="block w-4 h-4 rounded-full bg-white shadow transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px]" />
+      </Switch.Root>
+    </div>
+  )
+}
+
 // ─── Share Config (pre-creation settings) ────────────────────────────────────
 
 interface ShareConfig {
   title: string
-  allowComments: boolean
+  permission: SharePermission
   allowDownloads: boolean
   passphrase: string | null
   expiresAt: string | null
@@ -263,33 +297,59 @@ interface ConfigurePhaseProps {
   /** A single asset makes an asset link, which only takes a theme and accent */
   linkKind: 'asset' | 'collection'
   canCopyCurrentView: boolean
+  /**
+   * What the settings start on: the instance's share link defaults, or the
+   * built-in ones until the settings answer (#704). They are almost always
+   * cached already. When they arrive after the phase opened, the settings
+   * move to them, unless the person has already changed something here.
+   */
+  defaults: ShareLinkDefaults
 }
 
-function ConfigurePhase({ defaultTitle, onBack, onCreate, creating, createdUrl, onClose, linkKind, canCopyCurrentView }: ConfigurePhaseProps) {
+function ConfigurePhase({ defaultTitle, onBack, onCreate, creating, createdUrl, onClose, linkKind, canCopyCurrentView, defaults }: ConfigurePhaseProps) {
   const [title, setTitle] = React.useState(defaultTitle)
-  // Comments on, downloads off, matching ShareLinkCreate on the API. Both have to
-  // move together or a link created through the API keeps the old behaviour while
-  // one made in the dialog does not. (#266)
-  const [allowComments, setAllowComments] = React.useState(true)
-  const [allowDownloads, setAllowDownloads] = React.useState(false)
+  // Built in, comments on and downloads off, matching ShareLinkCreate on the
+  // API (#266); an admin can change both for the instance (#704). Comments and
+  // approvals are one value, so approvals can never show on over comments off.
+  const [permission, setPermission] = React.useState<SharePermission>(defaults.permission)
+  const [allowDownloads, setAllowDownloads] = React.useState(defaults.allow_download)
   const [passphrase, setPassphrase] = React.useState(false)
   const [passphraseValue, setPassphraseValue] = React.useState('')
   const [showPassphraseInput, setShowPassphraseInput] = React.useState(false)
   const [watermark, setWatermark] = React.useState(false)
-  const [expiresAt, setExpiresAt] = React.useState('')
+  // An expiry default is a number of days, counted from the day the dialog opens.
+  const [expiresAt, setExpiresAt] = React.useState(() => expiryDateFromDays(defaults.expires_in_days))
   const [visibility, setVisibility] = React.useState<'public' | 'secure'>('public')
-  // The link's own look, editable right here. It starts on the share defaults
-  // (same as the API's), not on the viewer's current view, so a link never
-  // depends on how one browser happened to be set up. "Use my current view"
-  // inside the block copies the view in once, at the click.
-  const [appearance, setAppearance] = React.useState<ShareLinkAppearance>(DEFAULT_SHARE_APPEARANCE)
+  // The link's own look, editable right here. It starts on the share link
+  // defaults, not on the viewer's current view, so a link never depends on how
+  // one browser happened to be set up. "Use my current view" inside the block
+  // copies the view in once, at the click. No accent: the link falls back to
+  // the project's branding colour, then the instance's.
+  const [appearance, setAppearance] = React.useState<ShareLinkAppearance>(() => appearanceFromDefaults(defaults))
+  // Defaults that arrive after the phase opened replace the ones it started on,
+  // as long as nothing has been touched: a click or an edit anywhere in the
+  // settings counts, so a choice the person made is never overwritten.
+  // Adjusted during render rather than in an effect.
+  const defaultsKey = JSON.stringify(defaults)
+  const [appliedDefaultsKey, setAppliedDefaultsKey] = React.useState(defaultsKey)
+  const [touched, setTouched] = React.useState(false)
+  if (appliedDefaultsKey !== defaultsKey && !touched) {
+    setAppliedDefaultsKey(defaultsKey)
+    setPermission(defaults.permission)
+    setAllowDownloads(defaults.allow_download)
+    setExpiresAt(expiryDateFromDays(defaults.expires_in_days))
+    setAppearance(appearanceFromDefaults(defaults))
+  }
+  const markTouched = () => {
+    if (!touched) setTouched(true)
+  }
   const [showAppearance, setShowAppearance] = React.useState(false)
   const { status: copyStatus, copy } = useCopyStatus(createdUrl ?? '')
 
   function handleCreate() {
     onCreate({
       title: title.trim() || defaultTitle,
-      allowComments,
+      permission,
       allowDownloads,
       passphrase: passphrase && passphraseValue ? passphraseValue : null,
       expiresAt: expiresAt || null,
@@ -324,6 +384,9 @@ function ConfigurePhase({ defaultTitle, onBack, onCreate, creating, createdUrl, 
           layout made the scrollbar come and go, which visibly widened the dialog. */}
       <fieldset
         disabled={!!createdUrl}
+        onClickCapture={markTouched}
+        onChangeCapture={markTouched}
+        onKeyDownCapture={markTouched}
         className="px-5 py-4 space-y-4 max-h-[60vh] overflow-y-auto min-w-0 disabled:opacity-60 [scrollbar-gutter:stable]"
       >
         {/* Link name */}
@@ -361,13 +424,22 @@ function ConfigurePhase({ defaultTitle, onBack, onCreate, creating, createdUrl, 
               <span className="text-sm text-text-primary">Allow comments</span>
             </div>
             <Switch.Root
-              checked={allowComments}
-              onCheckedChange={setAllowComments}
+              checked={togglesFrom(permission).comments}
+              onCheckedChange={(v) => setPermission(permissionForComments(v))}
+              aria-label="Allow comments"
               className="w-9 h-5 rounded-full relative bg-bg-tertiary border border-border data-[state=checked]:bg-accent transition-colors"
             >
               <Switch.Thumb className="block w-4 h-4 rounded-full bg-white shadow transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px]" />
             </Switch.Root>
           </div>
+
+          {/* Allow approvals: only while the verdict UI is on */}
+          {VERDICTS_UI && (
+            <AllowApprovalsRow
+              checked={togglesFrom(permission).approvals}
+              onCheckedChange={(v) => setPermission(permissionForApprovals(v))}
+            />
+          )}
 
           {/* Allow downloads */}
           <div className="flex items-center justify-between py-2.5">
@@ -659,7 +731,7 @@ function LinkCreatedPhase({ result, allResults, onSelectResult, onDone, onAdvanc
   const [showSettings, setShowSettings] = React.useState(false)
   const [visibility, setVisibility] = React.useState<'public' | 'secure'>('public')
   // Same defaults as the single-item path above. (#266)
-  const [allowComments, setAllowComments] = React.useState(true)
+  const [permission, setPermission] = React.useState<SharePermission>('comment')
   const [allowDownloads, setAllowDownloads] = React.useState(false)
   const [passphrase, setPassphrase] = React.useState(false)
   const [passphraseValue, setPassphraseValue] = React.useState('')
@@ -696,7 +768,7 @@ function LinkCreatedPhase({ result, allResults, onSelectResult, onDone, onAdvanc
     let cancelled = false
     api.get<ShareLink>(`/share/${result.token}/details`).then((data) => {
       if (cancelled) return
-      setAllowComments(data.permission === 'comment' || data.permission === 'approve')
+      setPermission(data.permission)
       setAllowDownloads(data.allow_download)
       setPassphrase(data.has_password ?? false)
       setPassphraseStored(data.has_password ?? false)
@@ -709,7 +781,7 @@ function LinkCreatedPhase({ result, allResults, onSelectResult, onDone, onAdvanc
     return () => { cancelled = true }
   }, [result.token])
 
-  const shareUrl = buildShareUrl(result.token)
+  const shareUrl = buildShareUrl(result.token, result.short_code)
 
   async function handleSaveTitle() {
     if (!title.trim() || title === result.title) {
@@ -752,7 +824,8 @@ function LinkCreatedPhase({ result, allResults, onSelectResult, onDone, onAdvanc
   const settingsSummary = [
     'view',
     allowDownloads ? 'download' : null,
-    allowComments ? 'comment' : null,
+    togglesFrom(permission).comments ? 'comment' : null,
+    togglesFrom(permission).approvals ? 'approve' : null,
   ].filter(Boolean)
 
   return (
@@ -926,7 +999,7 @@ function LinkCreatedPhase({ result, allResults, onSelectResult, onDone, onAdvanc
                         setAppearance(next)
                         patchLink({ appearance: next })
                       }}
-                      className={cn('rounded-md px-3 py-1 text-2xs font-medium capitalize', appearance.layout === l ? 'bg-accent text-white' : 'text-text-tertiary hover:text-text-primary', 'disabled:opacity-50')}
+                      className={cn('rounded-md px-3 py-1 text-2xs font-medium capitalize', appearance.layout === l ? 'bg-accent text-accent-foreground' : 'text-text-tertiary hover:text-text-primary', 'disabled:opacity-50')}
                     >{l}</button>
                   ))}
                 </div>
@@ -939,13 +1012,22 @@ function LinkCreatedPhase({ result, allResults, onSelectResult, onDone, onAdvanc
                   <span className="text-sm text-text-primary">Allow comments</span>
                 </div>
                 <Switch.Root
-                  checked={allowComments}
-                  onCheckedChange={(v) => { setAllowComments(v); patchLink({ permission: v ? 'comment' : 'view' }) }}
+                  checked={togglesFrom(permission).comments}
+                  onCheckedChange={(v) => { const next = permissionForComments(v); setPermission(next); patchLink({ permission: next }) }}
+                  aria-label="Allow comments"
                   className="w-9 h-5 rounded-full relative bg-bg-tertiary border border-border data-[state=checked]:bg-accent transition-colors"
                 >
                   <Switch.Thumb className="block w-4 h-4 rounded-full bg-white shadow transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px]" />
                 </Switch.Root>
               </div>
+
+              {/* Allow approvals: only while the verdict UI is on */}
+              {VERDICTS_UI && (
+                <AllowApprovalsRow
+                  checked={togglesFrom(permission).approvals}
+                  onCheckedChange={(v) => { const next = permissionForApprovals(v); setPermission(next); patchLink({ permission: next }) }}
+                />
+              )}
 
               {/* Allow downloads */}
               <div className="flex items-center justify-between py-2.5">
@@ -1109,6 +1191,7 @@ export function ShareCreateDialog({
 
   const [selectedItems, setSelectedItems] = React.useState<Map<string, SelectedItem>>(new Map())
   const [phase, setPhase] = React.useState<Phase>(initialResult ? 'result' : 'selection')
+  const { defaults: shareDefaults } = useShareLinkDefaults()
   const [configureDefaultTitle, setConfigureDefaultTitle] = React.useState('')
   const [creating, setCreating] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
@@ -1218,7 +1301,7 @@ export function ShareCreateDialog({
       // was live, leaving it public without its passphrase or expiry.
       const settings: Record<string, unknown> = {
         title: config.title,
-        permission: config.allowComments ? 'comment' : 'view',
+        permission: config.permission,
         visibility: config.visibility,
         allow_download: config.allowDownloads,
         show_watermark: config.watermark,
@@ -1255,7 +1338,7 @@ export function ShareCreateDialog({
 
       onShareCreated()
       // Stay open so the person can copy the new link; Create becomes Close.
-      setCreatedUrl(buildShareUrl(shareLink.token))
+      setCreatedUrl(buildShareUrl(shareLink.token, shareLink.short_code))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create share link')
     } finally {
@@ -1301,6 +1384,7 @@ export function ShareCreateDialog({
             />
           ) : phase === 'configure' ? (
             <ConfigurePhase
+              defaults={shareDefaults}
               defaultTitle={configureDefaultTitle}
               onBack={preselectedItem ? () => onOpenChange(false) : () => setPhase('selection')}
               onCreate={handleCreate}

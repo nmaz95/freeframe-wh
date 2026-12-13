@@ -2,22 +2,24 @@
 
 import { use, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useRouter, usePathname, useSearchParams } from 'next/navigation'
-import useSWR from 'swr'
+import useSWR, { mutate as globalMutate } from 'swr'
 import { ReviewProvider, useReview } from '@/components/review/review-provider'
 import { VideoPlayer } from '@/components/review/video-player'
 import { AudioPlayer } from '@/components/review/audio-player'
 import { MobileCommentSheet, PEEK_PX, type SheetState } from '@/components/review/mobile-comment-sheet'
 import { initialSheetState } from '@/components/review/sheet-state'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { useLandscapeLayout } from '@/hooks/use-landscape-layout'
 import { useMediaTransport } from '@/hooks/use-media-transport'
 import { ImageViewer } from '@/components/review/image-viewer'
 import { AnnotationCanvas } from '@/components/review/annotation-canvas'
 import { AnnotationOverlay } from '@/components/review/annotation-overlay'
 import { CommentPanel } from '@/components/review/comment-panel'
 import { CommentInput } from '@/components/review/comment-input'
-// ApprovalBar removed for now
 import { VersionSwitcher } from '@/components/review/version-switcher'
+import { VERDICT_ROW_CLASS, VerdictControls } from '@/components/review/verdict-controls'
 import { ShareDialog } from '@/components/review/share-dialog'
+import { ThumbnailMenu, withThumbnailChoice } from '@/components/review/thumbnail-menu'
 import { CompareOverlay } from '@/components/review/compare/compare-overlay'
 import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
@@ -29,15 +31,16 @@ import { StatusDropdown } from '@/components/projects/menus/status-menu'
 import { PipelineRolesPanel } from '@/components/projects/pipeline-roles-panel'
 import { AssetDeliveriesPanel, deliveriesKey } from '@/components/projects/asset-deliveries-panel'
 import { SendToDriveDialog } from '@/components/projects/send-to-drive-dialog'
-import { mutate as globalMutate } from 'swr'
 import { api } from '@/lib/api'
 import { projectFolderHref } from '@/lib/project-links'
+import { effectiveProjectRole } from '@/lib/project-role'
 import { useUploadStore, visibleFiles } from '@/stores/upload-store'
 import { useToast } from '@/components/shared/toast'
 import { useBreadcrumbStore } from '@/stores/breadcrumb-store'
 import { useViewStore } from '@/stores/view-store'
 import { sortAssets } from '@/lib/sort-assets'
 import { canCompare } from '@/lib/compare-time'
+import { VERDICTS_UI, verdictsKey } from '@/lib/verdicts'
 import {
   ArrowLeft,
   ChevronLeft,
@@ -52,8 +55,11 @@ import {
 import Link from 'next/link'
 import { cn, formatTimecode } from '@/lib/utils'
 import { PoweredByBadge } from '@/components/shared/powered-by-badge'
+import { FileViewer } from '@/components/review/file-viewer'
+import { downloadAsset } from '@/lib/asset-download'
+import { assetTypeLabel, assetDisplayName, nameWithExtension } from '@/lib/file-kinds'
 import { usePageTitle } from '@/hooks/use-page-title'
-import type { Project, AssetResponse, AssetStatusDef, ProjectMember, FolderTreeNode, User } from '@/types'
+import type { Project, AssetResponse, AssetStatusDef, ProjectMember, FolderTreeNode, ProjectRole, User } from '@/types'
 
 const acceptByType: Record<string, string> = {
   video: 'video/*',
@@ -69,8 +75,8 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const { asset, versions, isLoading, refetchComments, refetchVersions, togglePlayback, patchAsset } = useReview()
   const { statuses, statusFor, rankOf } = useAssetStatuses()
   const { confirmStatusChange, statusConfirmDialog } = useStatusChangeConfirm()
-  const { currentVersion, isDrawingMode, focusedCommentId, playheadTime, seekTo, setFocusedCommentId, setActiveAnnotation } = useReviewStore()
-  const { user } = useAuthStore()
+  const { currentVersion, isDrawingMode, focusedCommentId, playheadTime, seekTo, setFocusedCommentId, setActiveAnnotation, setCurrentVersion } = useReviewStore()
+  const { user, isSuperAdmin } = useAuthStore()
   const startVersionUpload = useUploadStore((s) => s.startVersionUpload)
   const toast = useToast()
   const versionFileInputRef = useRef<HTMLInputElement>(null)
@@ -91,13 +97,20 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   // column instead (#338): there the room is horizontal, and a sheet would eat
   // the little height there is.
   const isWide = useMediaQuery('(min-width: 768px)')
-  const isLandscape = useMediaQuery('(orientation: landscape)')
+  const isLandscape = useLandscapeLayout()
   // Below `md` the status leaves the title row for a row of its own: between
   // 640 and 767px (a folded phone held sideways) the pill still overran the
   // navigator. Decided here, not by a hidden class, so it exists once in the
   // document at any width.
   const isSmUp = useMediaQuery('(min-width: 768px)')
   const useSheet = !isWide && !isLandscape
+  // Where the verdict controls go. The top bar is the first thing to run out of
+  // room (see the credit's comment below): at 744px it was already full, and
+  // the indicator with three icon buttons is about 150px more. So from `lg` up
+  // they join the version switcher there, and below it they get a bar of their
+  // own under it, which takes its height from the review area.
+  const verdictsInTopBar = useMediaQuery('(min-width: 1024px)')
+  const showsVerdictRow = VERDICTS_UI && !verdictsInTopBar && Boolean(asset) && Boolean(currentVersion)
   const [sheetState, setSheetState] = useState<SheetState>(() => initialSheetState(useSheet))
   const [sheetHeight, setSheetHeight] = useState(PEEK_PX)
   const { isPlaying, togglePlay, mediaRootRef } = useMediaTransport({ toggleVideo: togglePlayback })
@@ -142,7 +155,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     }
     const available = root.clientHeight - sheetHeight - 60
     root.style.setProperty('--ff-stage-max', `${Math.max(80, available)}px`)
-  }, [useSheet, sheetHeight])
+    // The verdict row changes `root.clientHeight`, and it can arrive after the
+    // layout (it waits on the current version), so it is measured again.
+  }, [useSheet, sheetHeight, showsVerdictRow])
 
 
   const deepLinkApplied = useRef(false)
@@ -178,7 +193,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
 
     setExtraCrumbs([
       ...folderPath.map((f) => ({ label: f.name, href: projectFolderHref(projectId, f.id) })),
-      { label: asset.name }, // asset name — no href (current page)
+      { label: assetDisplayName(asset) }, // asset name — no href (current page)
     ])
   }, [asset?.id, asset?.name, asset?.folder_id, folderTree, setExtraCrumbs])
 
@@ -197,7 +212,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     () => api.get<ProjectMember[]>(`/projects/${projectId}/members`),
   )
   const currentMember = members?.find((m) => m.user_id === user?.id)
-  const currentRole = currentMember?.role ?? 'viewer'
+  const currentRole = effectiveProjectRole(currentMember?.role, isSuperAdmin) ?? 'viewer'
   const canComment = currentRole !== 'viewer'
   const canSetStatus = currentRole !== 'viewer'
   const canEditRoles = currentRole === 'owner' || currentRole === 'editor'
@@ -233,6 +248,8 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   )
   // delete_comment lets a project owner remove anyone's comment.
   const canModerate = currentRole === 'owner'
+  // Deleting a version needs the role deleting the asset does.
+  const canDeleteVersion = currentRole === 'owner' || currentRole === 'editor'
 
   // Prev/next walks the asset's own folder in the order the project view shows
   // it, not the whole project. Same key as the project page, so the list is
@@ -271,6 +288,10 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       if (d.asset_id === asset?.id) patchAsset({ status_id: d.status_id })
     },
     onDeliveryUpdated: (d) => { void globalMutate(deliveriesKey(d.asset_id)) },
+    // The event is project-wide, and only this asset's verdicts are on screen.
+    onApprovalUpdated: (d) => {
+      if (d.asset_id === asset?.id) void globalMutate(verdictsKey(d.asset_id, d.version_id))
+    },
   })
 
   // Transcode events are not the only thing that changes this list. Discarding
@@ -358,6 +379,10 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
     function handleKeyDown(e: KeyboardEvent) {
       if (searchParams.get('compare')) return
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      // An open menu or dialog uses the arrows itself (the version switcher's
+      // ⋯ opens and closes on Right and Left); leaving the asset under it
+      // took the menu, and the keyboard focus, with it.
+      if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="menu"]')) return
       if (e.key === 'ArrowLeft' && prevAsset) {
         e.preventDefault()
         navigateAsset(prevAsset.id)
@@ -381,6 +406,22 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       </div>
     )
   }
+
+  // The team's verdicts on the version shown. The top bar already holds the
+  // version switcher, Compare, New Version, Share and the sidebar toggle, and
+  // is clipped by the root's `overflow-hidden` rather than scrolled, so where it
+  // has no room the controls get a row of their own instead of one more thing
+  // for it to push off the edge.
+  const verdictControls = VERDICTS_UI && currentVersion ? (
+    <VerdictControls
+      assetId={asset.id}
+      versionId={currentVersion.id}
+      // effectiveProjectRole types its answer as a plain string; it is always
+      // 'owner' or the member's own ProjectRole.
+      role={currentRole as ProjectRole}
+      variant={verdictsInTopBar ? 'toolbar' : 'row'}
+    />
+  ) : null
 
   const handleSubmitComment = async (
     body: string,
@@ -468,6 +509,35 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             assetId={asset.id}
             comments={comments}
             className="flex-1 min-h-0"
+            transportExtra={
+              // A chosen thumbnail (#703), in the transport bar beside the
+              // playhead "Use current frame" reads. Editors and owners, the
+              // people who can rename the asset, on a version that is ready.
+              canDeleteVersion && currentVersion && versionReady
+                ? ({ compact }) => (
+                    <ThumbnailMenu
+                      compact={compact}
+                      assetId={asset.id}
+                      versionId={currentVersion.id}
+                      currentTime={playheadTime}
+                      hasCustom={currentVersion.files?.[0]?.has_custom_thumbnail === true}
+                      onChanged={(result) => {
+                        // refetchVersions() refreshes the list but not the
+                        // version on screen, which the reset entry reads.
+                        const shown = useReviewStore.getState().currentVersion
+                        if (shown?.id === currentVersion.id) {
+                          setCurrentVersion(withThumbnailChoice(shown, result.custom))
+                        }
+                        refetchVersions()
+                        // The grid's thumbnails come from the folder listing.
+                        void globalMutate(
+                          (key) => typeof key === 'string' && key.startsWith(`/projects/${projectId}/assets`),
+                        )
+                      }}
+                    />
+                  )
+                : undefined
+            }
             overlay={
               <>
                 <AnnotationOverlay key={focusedCommentId ?? 'none'} />
@@ -509,6 +579,24 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             />
           </div>
         )
+      case 'file': {
+        // Nothing to play or draw on: the file is shown by its kind and name,
+        // and downloaded. The version on screen is the one downloaded.
+        const file = (currentVersion as { files?: Array<{ original_filename?: string; mime_type?: string; file_size_bytes?: number }> }).files?.[0]
+        return (
+          <FileViewer
+            name={nameWithExtension(asset.name, file?.original_filename)}
+            fileName={file?.original_filename}
+            mimeType={file?.mime_type}
+            sizeBytes={file?.file_size_bytes}
+            onDownload={() =>
+              downloadAsset(asset.id, undefined, false, currentVersion.id).catch(() => {
+                toast.error('Download failed')
+              })
+            }
+          />
+        )
+      }
       default:
         return null
     }
@@ -577,7 +665,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <span className="text-xs text-text-tertiary">Name</span>
-          <span className="text-xs text-text-primary font-medium truncate ml-4">{asset.name}</span>
+          <span className="text-xs text-text-primary font-medium truncate ml-4">{assetDisplayName(asset)}</span>
         </div>
         {statuses.length > 0 && (
           <div className="flex items-center justify-between gap-2">
@@ -592,7 +680,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
         )}
         <div className="flex items-center justify-between">
           <span className="text-xs text-text-tertiary">Type</span>
-          <span className="text-xs text-text-primary capitalize">{asset.asset_type.replace('_', ' ')}</span>
+          <span className="text-xs text-text-primary">{assetTypeLabel(asset)}</span>
         </div>
         {currentVersion && (
           <div className="flex items-center justify-between">
@@ -681,9 +769,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               gives up when the window is narrow. */}
           <span
             className="text-[13px] text-text-primary font-medium truncate"
-            title={asset.name}
+            title={assetDisplayName(asset)}
           >
-            {asset.name}
+            {assetDisplayName(asset)}
           </span>
           {isSmUp && (
             <StatusDropdown
@@ -774,7 +862,28 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
               // transcode events then drive it through processing → ready (#118).
             }}
           />
-          <VersionSwitcher versions={versions} />
+          <VersionSwitcher
+            versions={versions}
+            canDelete={canDeleteVersion}
+            // Every role, as Download on the project page: whoever can open the
+            // asset may download it, and the server decides about originals.
+            canDownload
+            onVersionsChanged={() => {
+              // Deleting, restoring or setting the current version produces no
+              // event, so nothing else refetches.
+              refetchVersions()
+              refetchComments()
+            }}
+            onCurrentVersionSet={(version) => {
+              toast.info(`v${version.version_number} is now the current version`)
+            }}
+            onShownVersionDeleted={(deleted, now) => {
+              toast.info(now
+                ? `v${deleted.version_number} deleted — now showing v${now.version_number}`
+                : `v${deleted.version_number} deleted`)
+            }}
+          />
+          {verdictsInTopBar && verdictControls}
           {canDeliver && (
             <button
               type="button"
@@ -838,6 +947,17 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
         </div>
       </div>
 
+      {/* ─── Verdicts on a phone: a row of its own, a fixed height whatever the
+          role or the data, so nothing in it can move the media. ──────────── */}
+      {showsVerdictRow && (
+        <div
+          data-testid="verdict-row"
+          className={VERDICT_ROW_CLASS}
+        >
+          {verdictControls}
+        </div>
+      )}
+
       {/* The phone's second row: the status, which the title row gives up
           below `md`. It is the thing a reviewer on a phone most often changes
           and it used to be hidden there, with the name truncated to nothing
@@ -850,8 +970,8 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             onPick={handleSetStatus}
             disabled={!canSetStatus}
           />
-          <span className="min-w-0 flex-1 truncate text-right text-[12px] text-text-secondary" title={asset.name}>
-            {asset.name}
+          <span className="min-w-0 flex-1 truncate text-right text-[12px] text-text-secondary" title={assetDisplayName(asset)}>
+            {assetDisplayName(asset)}
           </span>
         </div>
       )}

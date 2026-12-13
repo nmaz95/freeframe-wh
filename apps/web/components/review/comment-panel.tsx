@@ -39,6 +39,7 @@ import {
 } from "@/lib/export-comments";
 import { FpsPromptDialog } from "@/components/review/fps-prompt-dialog";
 import { Avatar } from "@/components/shared/avatar";
+import { CommentBody } from "@/lib/linkify";
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
@@ -619,7 +620,7 @@ function CommentItem({
                     } catch { /* silent */ }
                     finally { setSaving(false); }
                   }}
-                  className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent/90 disabled:opacity-50 transition-colors"
+                  className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground hover:bg-accent/90 disabled:opacity-50 transition-colors"
                 >
                   {saving ? 'Saving...' : 'Save'}
                 </button>
@@ -633,7 +634,7 @@ function CommentItem({
             </div>
           ) : (
             <p className="mt-1 text-[13px] text-text-secondary leading-relaxed break-words">
-              {comment.body}
+              <CommentBody body={comment.body} />
             </p>
           )}
 

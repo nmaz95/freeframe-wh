@@ -5,7 +5,7 @@ Where an asset is in your review pipeline, and who is told when it moves.
 ## Statuses
 
 An instance has one ordered list of statuses, managed by a superadmin under
-**Admin Dashboard → Statuses**. A fresh install starts with:
+**Settings → Instance → Statuses**. A fresh install starts with:
 
 | Status | Default | Mirrors legacy `assets.status` |
 |---|---|---|

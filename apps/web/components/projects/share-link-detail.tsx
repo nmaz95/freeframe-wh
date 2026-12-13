@@ -1,5 +1,7 @@
 "use client";
 
+import { assetDisplayName } from "@/lib/file-kinds";
+import { getAccessToken } from '@/lib/auth'
 import * as React from "react";
 import useSWR from "swr";
 import {
@@ -29,6 +31,12 @@ import {
 } from "@/components/projects/share-appearance-fields";
 import { ToggleRow } from "@/components/ui/setting-controls";
 import { SHARE_ASSETS_PAGE_SIZE } from "@/lib/share-page";
+import {
+  permissionForApprovals,
+  permissionForComments,
+  togglesFrom,
+} from "@/lib/share-permission";
+import { VERDICTS_UI } from "@/lib/verdicts";
 import { useBranding } from "@/components/shared/branding-provider";
 import { resolveShareLogoUrl } from "@/lib/project-branding";
 import { SharePagePreviewFrame } from "@/components/projects/share-page-preview";
@@ -580,6 +588,7 @@ export function ShareLinkContent({
           setPreviewThumbnails([
             {
               ...asset,
+              name: assetDisplayName(asset),
               file_size: asset.file_size ?? null,
               created_at: asset.created_at ?? "",
             },
@@ -593,7 +602,7 @@ export function ShareLinkContent({
       const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
       const headers: Record<string, string> = {};
       try {
-        const t = localStorage.getItem('ff_access_token');
+        const t = getAccessToken();
         if (t) headers['Authorization'] = `Bearer ${t}`;
       } catch {}
       fetch(`${API_URL}/share/${token}/assets?page=1&per_page=${SHARE_ASSETS_PAGE_SIZE}`, { headers })
@@ -606,7 +615,7 @@ export function ShareLinkContent({
             // what it has loaded.
             (data.assets || []).map((a: any) => ({
               id: a.id,
-              name: a.name,
+              name: assetDisplayName(a),
               asset_type: a.asset_type,
               thumbnail_url: a.thumbnail_url,
               file_size: a.file_size ?? null,
@@ -640,7 +649,9 @@ export function ShareLinkContent({
     };
   }, [projectId]);
 
-  const shareUrl = `${frontendUrl}${withBasePath(`/share/${token}`)}`;
+  const shareUrl = `${frontendUrl}${withBasePath(
+    shareLink?.short_code ? `/s/${shareLink.short_code}` : `/share/${token}`,
+  )}`;
 
   // Mirror how the share page itself renders this link (folder-share-viewer):
   // card size picks the grid columns, aspect ratio and fit/fill the thumbnail
@@ -932,8 +943,10 @@ export function ShareLinkSettingsPanel({ token }: ShareLinkSettingsPanelProps) {
 
   const shareUrl =
     typeof window !== "undefined"
-      ? `${window.location.origin}${withBasePath(`/share/${token}`)}`
-      : withBasePath(`/share/${token}`);
+      ? `${window.location.origin}${withBasePath(
+          shareLink?.short_code ? `/s/${shareLink.short_code}` : `/share/${token}`,
+        )}`
+      : withBasePath(shareLink?.short_code ? `/s/${shareLink.short_code}` : `/share/${token}`);
 
   // The link has a password but the API did not send it back: it shows the
   // password only to the people who manage the link, and not at all once the
@@ -1028,14 +1041,21 @@ export function ShareLinkSettingsPanel({ token }: ShareLinkSettingsPanelProps) {
               <ToggleRow
                 label="Comments"
                 description="Allow viewers to leave comments"
-                checked={
-                  shareLink.permission === "comment" ||
-                  shareLink.permission === "approve"
-                }
+                checked={togglesFrom(shareLink.permission).comments}
                 onCheckedChange={(checked) =>
-                  immediateUpdate({ permission: checked ? "comment" : "view" })
+                  immediateUpdate({ permission: permissionForComments(checked) })
                 }
               />
+              {VERDICTS_UI && (
+                <ToggleRow
+                  label="Allow approvals"
+                  description="Let viewers approve, ask for changes or reject"
+                  checked={togglesFrom(shareLink.permission).approvals}
+                  onCheckedChange={(checked) =>
+                    immediateUpdate({ permission: permissionForApprovals(checked) })
+                  }
+                />
+              )}
               <ToggleRow
                 label="Downloads"
                 description="Allow viewers to download files"

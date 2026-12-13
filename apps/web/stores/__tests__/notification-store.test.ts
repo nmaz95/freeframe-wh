@@ -51,6 +51,19 @@ describe('Notification store', () => {
     })
   })
 
+  it('leaves verdict notifications out while the verdict UI is off', async () => {
+    // VERDICTS_UI is false in lib/verdicts.ts: the statuses are this
+    // instance's review workflow, so a verdict has no screen to point at.
+    vi.mocked(api.get).mockResolvedValueOnce([
+      ...mockNotifications,
+      { ...mockNotifications[0], id: 'n3', type: 'approval', detail: 'approved', read: false },
+    ])
+    await useNotificationStore.getState().fetchNotifications()
+    const state = useNotificationStore.getState()
+    expect(state.notifications.map((n) => n.id)).toEqual(['n1', 'n2'])
+    expect(state.unreadCount).toBe(1)
+  })
+
   it('has correct initial state', () => {
     const state = useNotificationStore.getState()
     expect(state.notifications).toEqual([])

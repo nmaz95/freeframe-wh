@@ -14,6 +14,13 @@ export const notificationIcons: Record<NotificationType, React.ElementType> = {
   delivery: CloudUpload,
 }
 
+/** What an approval notification says for each verdict value in `detail`. */
+const VERDICT_PHRASES = new Map<string, string>([
+  ['approved', 'approved'],
+  ['changes_requested', 'asked for changes on'],
+  ['rejected', 'rejected'],
+])
+
 /**
  * What a notification says, in one place: the drawer on the desktop rail and
  * the Notifications page the phone shell opens read the same sentence, with
@@ -30,8 +37,13 @@ export function getNotificationText(n: Notification): { title: string; subtitle:
       return { title: `${actor} commented on ${asset}`, subtitle: n.comment_preview || null }
     case 'assignment':
       return { title: `${actor} assigned you to ${asset}`, subtitle: null }
-    case 'approval':
+    case 'approval': {
+      // A verdict stores its own actor, and the stored name already carries
+      // "(guest)" for a guest, so the name is used as it is.
+      const verdict = n.detail ? VERDICT_PHRASES.get(n.detail) : undefined
+      if (verdict) return { title: `${n.actor_name || 'Someone'} ${verdict} ${asset}`, subtitle: null }
       return { title: `${actor} updated approval on ${asset}`, subtitle: null }
+    }
     case 'due_soon':
       return { title: `${asset} is due soon`, subtitle: null }
     case 'status_change': {

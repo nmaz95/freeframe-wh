@@ -2,7 +2,8 @@ import logging
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone, timedelta
 
-from sqlalchemy import text, func
+from botocore.exceptions import ClientError
+from sqlalchemy import text, func, or_
 from sqlalchemy.orm import Session
 
 from .celery_app import celery_app
@@ -24,9 +25,11 @@ from ..models.activity import Mention, ActivityLog, Notification
 from ..models.pipeline import PipelineRoleAssignment
 from ..models.integration import DriveDelivery
 from ..services.owned_keys import is_project_logo_key
+from ..services.asset_locks import lock_assets
+from ..services.versions import newer_version_ready
 from ..services.s3_service import (
     list_stale_multipart_uploads, abort_multipart_upload, delete_object, delete_prefix, list_keys,
-    head_object_size,
+    head_object_size, UPLOAD_GONE_CODES,
 )
 
 log = logging.getLogger("celery.cleanup")
@@ -63,7 +66,17 @@ def _safe(fn, *args) -> bool:
 
 @dataclass
 class PurgeCounts:
-    """Accumulates what a purge run reclaimed. `retention_days` is filled by `_run_cleanup`."""
+    """Accumulates what a purge run reclaimed. `retention_days` is filled by `_run_cleanup`.
+
+    `s3_deletes` counts object/prefix deletes that **succeeded**, excluding multipart
+    aborts, and `s3_failures` counts reclaim operations that failed, including aborts. These are the ones
+    that were logged and swallowed. It used to count attempts, so a store that was down had
+    the rows go, the objects stay, and the figures report the bytes as reclaimed.
+
+    With `deferred` set to a list the cascade collects its object-store work instead of doing
+    it, so a caller can commit the rows first and reclaim afterwards; `run_deferred` then does
+    it and counts the outcome. `None` (the nightly collector) reclaims inline as before.
+    """
     retention_days: int = 0
     projects: int = 0
     folders: int = 0
@@ -74,6 +87,56 @@ class PurgeCounts:
     share_links: int = 0
     share_links_expired: int = 0
     s3_deletes: int = 0
+    s3_failures: int = 0
+    deferred: list | None = None
+
+
+def _abort_open_upload(key: str, upload_id: str) -> None:
+    """A completed or already reaped multipart has nothing left to abort."""
+    try:
+        abort_multipart_upload(key, upload_id)
+    except ClientError as exc:
+        if str(exc.response.get("Error", {}).get("Code", "")) not in UPLOAD_GONE_CODES:
+            raise
+
+
+def _run_reclaim(counts: PurgeCounts, op: str, args: tuple) -> None:
+    """Do one object-store reclaim now and count whether it worked.
+
+    The function is looked up here rather than held in a table, so a test that
+    replaces this module's `delete_object` replaces what runs.
+    """
+    fn = {
+        "object": delete_object,
+        "prefix": delete_prefix,
+        "abort": _abort_open_upload,
+    }[op]
+    if _safe(fn, *args):
+        if op != "abort":
+            counts.s3_deletes += 1
+    else:
+        counts.s3_failures += 1
+
+
+def _reclaim(counts: PurgeCounts, op: str, *args) -> None:
+    """Reclaim one object, prefix or open upload, or collect it for after the commit."""
+    if counts.deferred is not None:
+        counts.deferred.append((op, args))
+        return
+    _run_reclaim(counts, op, args)
+
+
+def run_deferred(counts: PurgeCounts) -> None:
+    """Reclaim what a deferred cascade collected, after its rows are committed.
+
+    Called by the caller that asked for the deferral, once the deletes are safe.
+    Ordering it this way leaks objects if the process dies in between, where the
+    other order left rows that `/admin/trash/restore` would bring back with
+    their media already gone.
+    """
+    pending, counts.deferred = counts.deferred or [], []
+    for op, args in pending:
+        _run_reclaim(counts, op, args)
 
 
 def _purge_comment(db, comment_id, counts: PurgeCounts) -> None:
@@ -85,8 +148,7 @@ def _purge_comment(db, comment_id, counts: PurgeCounts) -> None:
     for reply in db.query(Comment).filter(Comment.parent_id == comment_id).all():
         _purge_comment(db, reply.id, counts)
     for att in db.query(CommentAttachment).filter(CommentAttachment.comment_id == comment_id).all():
-        _safe(delete_object, att.s3_key)
-        counts.s3_deletes += 1
+        _reclaim(counts, "object", att.s3_key)
     db.query(CommentAttachment).filter(CommentAttachment.comment_id == comment_id).delete(synchronize_session=False)
     db.query(Annotation).filter(Annotation.comment_id == comment_id).delete(synchronize_session=False)
     db.query(CommentReaction).filter(CommentReaction.comment_id == comment_id).delete(synchronize_session=False)
@@ -98,21 +160,37 @@ def _purge_comment(db, comment_id, counts: PurgeCounts) -> None:
 
 
 def _reclaim_media_s3(mf, counts: PurgeCounts) -> None:
-    """Best-effort delete of a MediaFile's S3 objects. processed is a prefix (HLS or single key)."""
-    _safe(delete_object, mf.s3_key_raw)
-    counts.s3_deletes += 1
+    """Best-effort delete of a MediaFile's S3 objects. processed is a prefix (HLS or single key).
+
+    Deletes by key, with no check that another live row points at the same
+    object, and that is safe only because of an invariant this app holds today:
+    every media file gets its own keys, derived from its own version id, at
+    upload and at transcode. Nothing copies, duplicates or re-parents a
+    `media_files` row onto an existing key.
+
+    **If that ever changes** -- a duplicate-asset feature, a cheap "copy to
+    another project", an import that reuses an existing object -- this function
+    becomes a way to delete somebody else's media. A reference check belongs
+    here then, and it is not a one-liner: the equality cases (`s3_key_raw`,
+    `s3_key_download`, `s3_key_thumbnail`) are easy, but `s3_key_processed` is a
+    *prefix* delete, and a prefix cannot be cleared by asking whether another
+    row holds the same string. It has to ask whether any live row's keys fall
+    under it.
+    """
+    _reclaim(counts, "object", mf.s3_key_raw)
     if mf.s3_key_processed:
-        _safe(delete_prefix, mf.s3_key_processed)
-        counts.s3_deletes += 1
+        _reclaim(counts, "prefix", mf.s3_key_processed)
     if mf.s3_key_download:
         # Written under the processed prefix, so the sweep above reclaims it in
         # practice. Named anyway: the download rung is a whole rendition, and
         # its reclamation must not rest on the two keys happening to be related.
-        _safe(delete_object, mf.s3_key_download)
-        counts.s3_deletes += 1
+        _reclaim(counts, "object", mf.s3_key_download)
     if mf.s3_key_thumbnail:
-        _safe(delete_object, mf.s3_key_thumbnail)
-        counts.s3_deletes += 1
+        _reclaim(counts, "object", mf.s3_key_thumbnail)
+    if mf.s3_key_thumbnail_custom:
+        # A chosen thumbnail (#703), written under the processed prefix like
+        # the download rung, and named for the same reason.
+        _reclaim(counts, "object", mf.s3_key_thumbnail_custom)
 
 
 def _purge_version(db, version_id, counts: PurgeCounts) -> None:
@@ -125,6 +203,11 @@ def _purge_version(db, version_id, counts: PurgeCounts) -> None:
     db.query(DriveDelivery).filter(DriveDelivery.version_id == version_id).delete(synchronize_session=False)
     media = db.query(MediaFile).filter(MediaFile.version_id == version_id).all()
     for mf in media:
+        # An upload still open leaks its parts if only the keys go: the parts are
+        # not reachable by key and no listing finds them on every backend. Same
+        # call `_dispose_version_files` makes when a user discards an upload.
+        if v.upload_id and v.processing_status == ProcessingStatus.uploading:
+            _reclaim(counts, "abort", mf.s3_key_raw, v.upload_id)
         _reclaim_media_s3(mf, counts)
     counts.media_files += len(media)
     db.query(MediaFile).filter(MediaFile.version_id == version_id).delete(synchronize_session=False)
@@ -145,8 +228,51 @@ def _purge_share_link(db, share_link_id, counts: PurgeCounts) -> None:
     db.query(ShareLinkItem).filter(ShareLinkItem.share_link_id == share_link_id).delete(synchronize_session=False)
     db.query(ShareLinkActivity).filter(ShareLinkActivity.share_link_id == share_link_id).delete(synchronize_session=False)
     db.query(WatermarkSettings).filter(WatermarkSettings.share_link_id == share_link_id).delete(synchronize_session=False)
+    # A verdict given through the link outlives it: unlink it and keep the row. The FK is
+    # ON DELETE SET NULL as well, so this is belt and braces: the unlink does not depend
+    # on the constraint being there. (It does not touch the session's identity map, since
+    # `synchronize_session=False`.) `via_link_title` already holds the name.
+    db.query(Approval).filter(Approval.share_link_id == share_link_id).update(
+        {Approval.share_link_id: None}, synchronize_session=False,
+    )
     db.query(ShareLink).filter(ShareLink.id == share_link_id).delete(synchronize_session=False)
     counts.share_links += 1
+    db.flush()
+
+
+# The audit actions that outlive what they audit. A purge takes a row's own
+# history with it, which is right for "uploaded", "commented" or "approved":
+# nothing is left to read it against. It is wrong for the admin audit, whose
+# whole job is to say that somebody reached or destroyed something, and a read
+# followed by a trash and a purge would otherwise leave no record of the read.
+#
+# Those rows stay. The foreign key is cleared, because the row it names is
+# gone, and the id moves into `payload` as `purged_project_id` or
+# `purged_asset_id`, so the audit still says what it was about.
+# `activity_logs.project_id` and `.asset_id` are both nullable.
+_AUDIT_ACTIONS_KEPT = (
+    "admin_project_access",  # services/permissions.py
+    "admin_bulk_delete",     # services/admin_panel.py
+    "admin_restore",
+    "admin_trash_purge",
+)
+
+
+def _purge_activity_logs(db, column, value) -> None:
+    """Delete a purged row's activity log, keeping and detaching the admin audit.
+
+    `column` is `ActivityLog.project_id` or `ActivityLog.asset_id`. Flushes, so
+    the detached rows no longer name the row the caller deletes next.
+    """
+    db.query(ActivityLog).filter(
+        column == value,
+        ActivityLog.action.notin_(_AUDIT_ACTIONS_KEPT),
+    ).delete(synchronize_session=False)
+    for row in db.query(ActivityLog).filter(column == value).all():
+        payload = dict(row.payload or {})
+        payload[f"purged_{column.key}"] = str(value)
+        row.payload = payload
+        setattr(row, column.key, None)
     db.flush()
 
 
@@ -168,7 +294,7 @@ def _purge_asset(db, asset_id, counts: PurgeCounts) -> None:
     # share-link items in OTHER (multi-asset) links that reference this asset
     db.query(ShareLinkItem).filter(ShareLinkItem.asset_id == asset_id).delete(synchronize_session=False)
     db.query(AssetShare).filter(AssetShare.asset_id == asset_id).delete(synchronize_session=False)
-    db.query(ActivityLog).filter(ActivityLog.asset_id == asset_id).delete(synchronize_session=False)
+    _purge_activity_logs(db, ActivityLog.asset_id, asset_id)
     db.query(Notification).filter(Notification.asset_id == asset_id).delete(synchronize_session=False)
     db.query(PipelineRoleAssignment).filter(PipelineRoleAssignment.asset_id == asset_id).delete(synchronize_session=False)
     db.query(DriveDelivery).filter(DriveDelivery.asset_id == asset_id).delete(synchronize_session=False)
@@ -188,7 +314,8 @@ def _purge_folder(db, folder_id, counts: PurgeCounts) -> None:
         if db.query(Folder).filter(Folder.id == cid, Folder.parent_id == folder_id).with_for_update().first() is None:
             continue
         _purge_folder(db, cid, counts)
-    asset_ids = [a.id for a in db.query(Asset.id).filter(Asset.folder_id == folder_id).all()]
+    # In id order, as every door that takes several assets (`services/asset_locks`).
+    asset_ids = [a.id for a in db.query(Asset.id).filter(Asset.folder_id == folder_id).order_by(Asset.id).all()]
     for aid in asset_ids:
         # re-check under lock: skip an asset reparented out (restored to root) since the scan
         if db.query(Asset).filter(Asset.id == aid, Asset.folder_id == folder_id).with_for_update().first() is None:
@@ -208,8 +335,9 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
     p = db.query(Project).filter(Project.id == project_id).first()
     if p is None:
         return
-    # assets first (covers foldered + loose); folder loops below are then empty
-    for a in db.query(Asset).filter(Asset.project_id == project_id).all():
+    # assets first (covers foldered + loose); folder loops below are then empty.
+    # In id order, as every door that takes several assets (`services/asset_locks`).
+    for a in db.query(Asset).filter(Asset.project_id == project_id).order_by(Asset.id).all():
         _purge_asset(db, a.id, counts)
     for f in db.query(Folder).filter(Folder.project_id == project_id, Folder.parent_id.is_(None)).all():
         _purge_folder(db, f.id, counts)
@@ -232,16 +360,14 @@ def _purge_project(db, project_id, counts: PurgeCounts) -> None:
         # that was checked can name any object in the bucket, another project's
         # media included, and purging this project must not take it with it.
         if is_project_logo_key(project_id, branding.logo_s3_key):
-            _safe(delete_object, branding.logo_s3_key)
-            counts.s3_deletes += 1
+            _reclaim(counts, "object", branding.logo_s3_key)
         db.query(ProjectBranding).filter(ProjectBranding.project_id == project_id).delete(synchronize_session=False)
     db.query(WatermarkSettings).filter(WatermarkSettings.project_id == project_id).delete(synchronize_session=False)
     db.query(ProjectMember).filter(ProjectMember.project_id == project_id).delete(synchronize_session=False)
     db.query(PipelineRoleAssignment).filter(PipelineRoleAssignment.project_id == project_id).delete(synchronize_session=False)
-    db.query(ActivityLog).filter(ActivityLog.project_id == project_id).delete(synchronize_session=False)
+    _purge_activity_logs(db, ActivityLog.project_id, project_id)
     if p.poster_s3_key:
-        _safe(delete_object, p.poster_s3_key)
-        counts.s3_deletes += 1
+        _reclaim(counts, "object", p.poster_s3_key)
     db.query(Project).filter(Project.id == project_id).delete(synchronize_session=False)
     counts.projects += 1
     db.flush()
@@ -299,6 +425,8 @@ def _dispose_version_files(db: Session, v: AssetVersion) -> None:
             _safe(delete_object, mf.s3_key_download)
         if mf.s3_key_thumbnail:
             _safe(delete_object, mf.s3_key_thumbnail)
+        if mf.s3_key_thumbnail_custom:
+            _safe(delete_object, mf.s3_key_thumbnail_custom)
     v.deleted_at = datetime.now(timezone.utc)
 
 
@@ -374,10 +502,12 @@ def _reap_stale_uploads(db) -> int:
     #
     # Both initiate handlers call CreateMultipartUpload before committing the rows
     # that describe it, so a commit that fails leaves an upload nothing references
-    # and nothing above can find. Those are the only uploads this listing is still
-    # needed for, and restricting it to keys with no MediaFile is what keeps it
-    # from aborting something the database says is alive -- which is exactly what
-    # it used to do.
+    # and nothing above can find. They abort it when that happens
+    # (`commit_initiated_upload`), but only best-effort, and a process that dies
+    # between the two calls never gets that far. Those are the only uploads this
+    # listing is still needed for, and restricting it to keys with no MediaFile is
+    # what keeps it from aborting something the database says is alive -- which is
+    # exactly what it used to do.
     #
     # Best-effort by design: on MinIO this listing is a node-local in-memory cache
     # and returns nothing after a restart. That is survivable here because MinIO
@@ -463,9 +593,10 @@ def _purge_soft_deleted(db, counts: PurgeCounts) -> None:
         (Comment, _purge_comment),
         (ShareLink, _purge_share_link),
     ):
+        # In id order, as every door that takes several assets (`services/asset_locks`).
         ids = [r.id for r in db.query(model.id).filter(
             model.deleted_at.isnot(None), model.deleted_at < cutoff,
-        ).all()]
+        ).order_by(model.id).all()]
         for obj_id in ids:
             if _lock_if_still_purgeable(db, model, obj_id, cutoff) is None:
                 continue  # restored or already removed since the scan
@@ -520,55 +651,190 @@ def requeue_stuck_processing():
     reaper filters on `uploading` and `failed` only, so the bytes kept counting
     against the storage cap and the upload sat in the panel's Active tab forever.
 
-    This re-dispatches rather than condemning. Marking such a version `failed`
-    would be worse than leaving it: CompleteMultipartUpload has already run by
-    then, so the raw object is fully assembled, and nothing ever re-queues a
-    `failed` version -- a twenty-second broker restart after a large upload would
-    leave that master untranscoded for good.
+    A live version is re-dispatched rather than condemned on its first misses.
+    CompleteMultipartUpload has already run by then, so the raw object is fully
+    assembled, and nothing ever re-queues a `failed` version -- marking it failed
+    at once would leave that master untranscoded for good after a twenty-second
+    broker restart.
+
+    Re-dispatches of one version are capped by `stuck_processing_max_requeues`
+    (default 3), because a worker killed outright (OOM, a segfault) would
+    otherwise be re-sent forever. Each re-dispatch stamps `last_activity_at`, and
+    so does the start of every `process_asset` attempt, so the version has to sit
+    a full timeout window without an attempt starting before it is counted again:
+    with the defaults it is re-sent at 6, 12 and 18 hours and marked failed at 24.
+    A cap of 0 disables that limit.
+
+    A version whose asset or project is in the trash is not re-sent; it is marked
+    failed once it is past the cutoff. No attempt has started on it for a full
+    timeout window, which is longer than the transcoder's 4-hour ceiling, so
+    nothing is still writing it, and leaving it at `processing` would keep Delete
+    permanently and Empty trash refusing it.
     """
     hours = settings.stuck_processing_timeout_hours
     if hours <= 0:
         log.warning("requeue: disabled (stuck_processing_timeout_hours=%s)", hours)
         return 0
 
+    db = SessionLocal()
+    try:
+        requeued, capped = _requeue_stuck_processing(db, hours)
+        db.commit()
+    finally:
+        db.close()
+
+    # Announce only what the commit made true, as `process_asset` does after its
+    # last retry. Only the cap path: a trashed asset has no page left to update.
+    from .transcode_tasks import _notify_webhook, _publish_event
+    for project_id, asset_id, version_id in capped:
+        _publish_event(str(project_id), "transcode_failed", {
+            "asset_id": str(asset_id),
+            "version_id": str(version_id),
+            "error": "Transcode did not finish after repeated attempts",
+        })
+        _notify_webhook("transcode_failed", str(asset_id), str(version_id))
+    return requeued
+
+
+def _requeue_stuck_processing(db, hours: int, now: datetime | None = None):
+    """The sweep's work on `db`, without the commit. Returns the number of
+    re-dispatches and the (project_id, asset_id, version_id) of each version the
+    cap marked failed. `now` is a parameter so a test can age rows between sweeps.
+    """
+    now = now or datetime.now(timezone.utc)
     # The cutoff must clear the transcoder's own 4-hour ceiling, or a legitimately
     # slow encode gets a second worker started on top of the one still running.
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    cutoff = now - timedelta(hours=hours)
     from .celery_app import send_task_safe
     from .transcode_tasks import process_asset
 
-    db = SessionLocal()
-    try:
-        stuck = db.query(AssetVersion).filter(
+    parent_trashed = or_(Asset.deleted_at.isnot(None), Project.deleted_at.isnot(None))
+    stuck = (
+        db.query(AssetVersion, Asset.project_id, parent_trashed)
+        .join(Asset, Asset.id == AssetVersion.asset_id)
+        .join(Project, Project.id == Asset.project_id)
+        .filter(
             AssetVersion.processing_status == ProcessingStatus.processing,
             AssetVersion.deleted_at.is_(None),
-            func.coalesce(AssetVersion.last_activity_at, AssetVersion.created_at) < cutoff,
-        ).all()
+            # `<=`: a version stamped by the sweep one timeout ago is due now,
+            # not an hour later.
+            func.coalesce(AssetVersion.last_activity_at, AssetVersion.created_at) <= cutoff,
+        )
+        .all()
+    )
+    # Their assets' rows, all at once and in id order, before any version row
+    # is written: the ready branch below takes an asset's row
+    # (`newer_version_ready`), and taking it after this transaction already
+    # wrote a version of that asset, or taking two assets in another order than
+    # the Storage page does, deadlocks with a delete or restore, which take the
+    # asset first. Held until the caller commits, one pass of short queries.
+    if stuck:
+        lock_assets(db, Asset.id.in_({v.asset_id for v, _, _ in stuck}))
 
-        requeued = 0
-        for v in stuck:
-            # A version whose output is already written finished its transcode and
-            # simply never had its status updated. Re-running it would redo hours
-            # of work to reach the same bytes, so treat the output as the truth.
-            done = db.query(MediaFile).filter(
-                MediaFile.version_id == v.id,
-                MediaFile.s3_key_processed.isnot(None),
-            ).first()
-            if done is not None:
-                v.processing_status = ProcessingStatus.ready
-                log.info("requeue: version %s already had output; marking ready", v.id)
+    requeued = 0
+    capped = []
+    cap = settings.stuck_processing_max_requeues
+    for v, project_id, trashed in stuck:
+        # A version whose output is already written finished its transcode and
+        # simply never had its status updated. Re-running it would redo hours
+        # of work to reach the same bytes, so treat the output as the truth.
+        done = db.query(MediaFile).filter(
+            MediaFile.version_id == v.id,
+            MediaFile.s3_key_processed.isnot(None),
+        ).first()
+        if done is not None:
+            v.processing_status = ProcessingStatus.ready
+            newer_version_ready(db, v)
+            _clear_stuck_requeue_attempts(v.id)
+            log.info("requeue: version %s already had output; marking ready", v.id)
+            continue
+
+        if trashed:
+            if _fail_if_still_processing(db, v.id):
+                log.warning("requeue: version %s is stuck under a trashed parent; marking failed", v.id)
+            continue
+
+        if cap > 0:
+            attempts = _stuck_requeue_attempts(v.id, cap, hours)
+            if attempts is not None and attempts > cap:
+                if _fail_if_still_processing(db, v.id):
+                    capped.append((project_id, v.asset_id, v.id))
+                    log.warning(
+                        "requeue: version %s reached the cap of %s re-dispatches; marking failed",
+                        v.id, cap,
+                    )
                 continue
 
-            send_task_safe(process_asset, str(v.asset_id), str(v.id))
-            log.info("requeue: re-dispatched transcode for version %s", v.id)
-            requeued += 1
+        # Restart the clock, so the next sweep counts this version again only
+        # after a full timeout window with no attempt started.
+        v.last_activity_at = now
+        send_task_safe(process_asset, str(v.asset_id), str(v.id))
+        log.info("requeue: re-dispatched transcode for version %s", v.id)
+        requeued += 1
 
-        db.commit()
-        if stuck:
-            log.info("requeue: %s stuck, %s re-dispatched", len(stuck), requeued)
-        return requeued
-    finally:
-        db.close()
+    if stuck:
+        log.info("requeue: %s stuck, %s re-dispatched", len(stuck), requeued)
+    return requeued, capped
+
+
+def _fail_if_still_processing(db, version_id) -> bool:
+    """Mark the version failed only if it is still `processing`, so a `ready`
+    a worker commits while the sweep runs is never overwritten (the claim
+    pattern /upload/complete uses)."""
+    return bool(
+        db.query(AssetVersion)
+        .filter(
+            AssetVersion.id == version_id,
+            AssetVersion.processing_status == ProcessingStatus.processing,
+        )
+        .update(
+            {AssetVersion.processing_status: ProcessingStatus.failed},
+            synchronize_session=False,
+        )
+    )
+
+
+_STUCK_REQUEUE_KEY_PREFIX = "stuck_processing_requeue:"
+_STUCK_REQUEUE_TTL_FLOOR_SECONDS = 7 * 24 * 3600
+
+
+def _stuck_requeue_attempts(version_id, cap: int, timeout_hours: int) -> int | None:
+    """Increment the per-version re-dispatch counter and return the new total.
+
+    The count lives in Redis so this needs no migration. A Redis failure
+    returns None and the sweep re-dispatches anyway: a short outage should not
+    leave a recoverable version stuck, and should not mark it failed. The key
+    is kept at least as long as the timeout times (cap + 1), and not less
+    than a week, so a later sweep can still see the count.
+    """
+    try:
+        from ..services.redis_service import get_redis
+        key = f"{_STUCK_REQUEUE_KEY_PREFIX}{version_id}"
+        ttl_seconds = max(int(timeout_hours * 3600) * (cap + 1), _STUCK_REQUEUE_TTL_FLOOR_SECONDS)
+        # One MULTI/EXEC, so the key cannot be left without a TTL. The expiry is
+        # refreshed on every increment so a version close to the cap cannot lose
+        # its count when the first TTL elapses.
+        pipe = get_redis().pipeline(transaction=True)
+        pipe.incr(key)
+        pipe.expire(key, ttl_seconds)
+        count, _ = pipe.execute()
+        return int(count)
+    except Exception as exc:
+        log.warning(
+            "requeue: could not count attempts for version %s: %s",
+            version_id, exc,
+        )
+        return None
+
+
+def _clear_stuck_requeue_attempts(version_id) -> None:
+    """Drop the re-dispatch counter once the version is ready. Best effort:
+    the key expires on its own."""
+    try:
+        from ..services.redis_service import get_redis
+        get_redis().delete(f"{_STUCK_REQUEUE_KEY_PREFIX}{version_id}")
+    except Exception as exc:
+        log.warning("requeue: could not clear the count for version %s: %s", version_id, exc)
 
 
 @celery_app.task(name="cleanup_soft_deleted")
@@ -617,7 +883,7 @@ def _sweep_orphan_s3(db) -> OrphanSweepCounts:
     """Report (and optionally delete) S3 keys under raw/ and processed/ that no MediaFile row owns.
     Report-only unless orphan_sweep_delete is True. Only keys older than orphan_sweep_grace_hours
     (0 disables) are considered. Read-only on the DB (no commit). A key is LIVE if it is a
-    MediaFile.s3_key_raw / s3_key_thumbnail / s3_key_download, or lives under
+    MediaFile.s3_key_raw / s3_key_thumbnail / s3_key_download / s3_key_thumbnail_custom, or lives under
     processed/{project_id}/{asset_id}/{version_id}/ (= the transcode output_prefix) for some MediaFile
     — derived from the raw key `raw/{project_id}/{asset_id}/{version_id}/...`. MediaFile is queried
     UNFILTERED on purpose: a soft-deleted-but-not-yet-purged asset still owns its S3 and belongs to
@@ -633,8 +899,9 @@ def _sweep_orphan_s3(db) -> OrphanSweepCounts:
 
     exact_live: set = set()
     processed_roots: set = set()
-    for raw, thumb, download in db.query(
-        MediaFile.s3_key_raw, MediaFile.s3_key_thumbnail, MediaFile.s3_key_download
+    for raw, thumb, download, custom_thumb in db.query(
+        MediaFile.s3_key_raw, MediaFile.s3_key_thumbnail, MediaFile.s3_key_download,
+        MediaFile.s3_key_thumbnail_custom,
     ).all():
         if raw:
             exact_live.add(raw)
@@ -645,6 +912,8 @@ def _sweep_orphan_s3(db) -> OrphanSweepCounts:
             exact_live.add(thumb)
         if download:
             exact_live.add(download)
+        if custom_thumb:
+            exact_live.add(custom_thumb)
 
     # The prefixes outside raw/ and processed/ each have exactly one owning column,
     # and every one of them is queried UNFILTERED for the same reason MediaFile is:
