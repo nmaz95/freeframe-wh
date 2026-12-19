@@ -62,6 +62,11 @@ class DeletedVersionResponse(BaseModel):
     restorable_until: Optional[datetime] = None
     model_config = {"from_attributes": True}
 
+class StackAssetRequest(BaseModel):
+    """The asset whose versions become the newest ones of the asset in the path."""
+    source_asset_id: uuid.UUID
+
+
 class AssetVersionChangeResponse(BaseModel):
     """What deleting, restoring or setting the current version answers with.
 

@@ -13,7 +13,9 @@ import { AssetCard } from './asset-card'
 import { FolderCard } from './folder-card'
 import { AssetMenuItems } from './menus/asset-menu'
 import { WithFolderMenu } from './menus/folder-menu'
-import { versionDropHandlers } from './version-drop'
+import {
+  getDraggedCards, joinDropHandlers, setDraggedCards, stackDropHandlers, versionDropHandlers,
+} from './version-drop'
 import { SelectionMenuItems, type SelectionActions } from './menus/selection-menu'
 import { ChangeStatusDropdown } from './menus/status-menu'
 import { useMobileShellStore } from '@/stores/mobile-shell-store'
@@ -71,6 +73,9 @@ interface AssetGridProps {
   /** A file dropped on an asset becomes a new version of it. Absent = not
    *  offered (no upload right, or a view that takes no uploads). */
   onDropVersionFiles?: (asset: Asset, dropped: Promise<Collected>) => void
+  /** A card dropped on another card: `source` becomes the newest versions of
+   *  `target`. Absent = not offered. */
+  onStackAssets?: (source: Asset, target: Asset) => void
   /** Share selection mode */
   shareMode?: boolean
   onShareModeChange?: (active: boolean) => void
@@ -160,6 +165,7 @@ export function AssetGrid({
   onFileDragOverFolder,
   fileDragTarget,
   onDropVersionFiles,
+  onStackAssets,
   shareMode = false,
   onShareModeChange,
   onCreateShareLink,
@@ -266,6 +272,25 @@ export function AssetGrid({
   const selectionBarUp = !shareMode && totalSelected > 0
   // Picking assets for a share link is not the moment to upload onto one.
   const dropVersion = shareMode ? undefined : onDropVersionFiles
+
+  // Which card a card drag is over, for its marking. What the drag holds is
+  // kept in `version-drop.ts` (`getDraggedCards`).
+  const [stackTarget, setStackTarget] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    const end = () => setStackTarget(null)
+    window.addEventListener('dragend', end, true)
+    return () => window.removeEventListener('dragend', end, true)
+  }, [])
+  /** The asset a drop on `target` would stack onto it: one card, of the same
+   *  kind, and not the card itself. */
+  const stackSourceFor = (target: Asset): Asset | null => {
+    const dragged = getDraggedCards()
+    if (!onStackAssets || shareMode || !dragged) return null
+    if (dragged.folderIds.length > 0 || dragged.assetIds.length !== 1) return null
+    const source = assets.find((a) => a.id === dragged.assetIds[0])
+    if (!source || source.id === target.id || source.asset_type !== target.asset_type) return null
+    return source
+  }
   React.useEffect(() => {
     if (!selectionBarUp) return
     return claimTabBar()
@@ -632,15 +657,38 @@ export function AssetGrid({
                 statuses={statuses}
                 onSetStatus={onAssetSetStatus ? (s) => onAssetSetStatus(asset, s) : undefined}
                 contextMenu={selectionMenuFor('asset', asset.id)}
-                onDropVersion={dropVersion ? (dropped) => dropVersion(asset, dropped) : undefined}
-                onFileDragOver={dropVersion ? onFileDragOverFolder : undefined}
-                versionDropActive={!!dropVersion && fileDragTarget === asset.id}
+                dropProps={joinDropHandlers(
+                  versionDropHandlers(
+                    asset.id,
+                    dropVersion ? (dropped) => dropVersion(asset, dropped) : undefined,
+                    onFileDragOverFolder,
+                  ),
+                  onStackAssets
+                    ? stackDropHandlers(
+                        () => stackSourceFor(asset) !== null,
+                        (over) => setStackTarget((cur) => (over ? asset.id : cur === asset.id ? null : cur)),
+                        () => {
+                          const source = stackSourceFor(asset)
+                          setDraggedCards(null)
+                          if (source) onStackAssets(source, asset)
+                        },
+                      )
+                    : {},
+                )}
+                dropHint={
+                  dropVersion && fileDragTarget === asset.id
+                    ? 'Drop to add a new version'
+                    : stackTarget === asset.id
+                      ? 'Drop to stack as a new version'
+                      : null
+                }
                 onDragStart={(e: React.DragEvent) => {
                   // Dragging one of a selection drags the whole selection,
                   // its folders included.
                   const inSelection = selectedAssetIds.has(asset.id)
                   const ids = inSelection ? Array.from(selectedIds) : [asset.id]
                   const folderIds = inSelection ? Array.from(selectedFolderIds) : []
+                  setDraggedCards({ assetIds: ids, folderIds })
                   e.dataTransfer.setData(
                     'application/json',
                     JSON.stringify({ assetIds: ids, folderIds }),

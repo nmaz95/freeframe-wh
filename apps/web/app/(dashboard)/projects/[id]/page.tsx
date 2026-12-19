@@ -97,6 +97,13 @@ export default function ProjectDetailPage() {
   const [uploadMenuOpen, setUploadMenuOpen] = React.useState(false);
   const allowNonMedia = useAllowNonMediaUploads();
   const startVersionUpload = useUploadStore((s) => s.startVersionUpload);
+  // A card dropped on another: asked about before it is done, since it does
+  // not come back from the trash.
+  const [pendingStack, setPendingStack] = React.useState<{
+    source: Asset;
+    target: Asset;
+  } | null>(null);
+  const [stackError, setStackError] = React.useState<string | null>(null);
   const [selectedAsset, setSelectedAsset] =
     React.useState<AssetResponse | null>(null);
   const [shareLinksExpanded, setShareLinksExpanded] = React.useState(true);
@@ -1195,6 +1202,14 @@ export default function ProjectDetailPage() {
               onDropVersionFiles={
                 canDropFiles && dropRole === "allow" ? handleDropVersion : undefined
               }
+              onStackAssets={
+                canUpload
+                  ? (source, target) => {
+                      setStackError(null);
+                      setPendingStack({ source, target });
+                    }
+                  : undefined
+              }
               onDropToFolder={async (targetFolderId, assetIds, folderIds) => {
                 try {
                   await bulkMove(assetIds, folderIds, targetFolderId);
@@ -1713,6 +1728,45 @@ export default function ProjectDetailPage() {
         statuses={statuses}
         statusFor={statusFor}
         onMoveToStatus={applyBulkStatus}
+      />
+      <ConfirmDialog
+        open={pendingStack !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingStack(null);
+        }}
+        title={
+          pendingStack
+            ? `Add “${assetDisplayName(pendingStack.source)}” as a new version of “${assetDisplayName(pendingStack.target)}”?`
+            : ""
+        }
+        description={
+          pendingStack
+            ? `“${assetDisplayName(pendingStack.source)}” and its comments move into “${assetDisplayName(pendingStack.target)}” as the newest version, and it leaves the folder as an asset of its own. This cannot be undone.`
+            : undefined
+        }
+        confirmLabel="Add as version"
+        error={stackError}
+        onConfirm={async () => {
+          if (!pendingStack) return;
+          const { source, target } = pendingStack;
+          try {
+            await api.post(`/assets/${target.id}/stack`, {
+              source_asset_id: source.id,
+            });
+          } catch (err) {
+            setStackError(
+              err instanceof ApiError ? err.detail : "Could not stack the assets",
+            );
+            void mutateAssets();
+            // Rejected, so the dialog stays open and shows why.
+            throw err;
+          }
+          if (selectedAsset?.id === source.id) setSelectedAsset(null);
+          void mutateAssets();
+          toast.success(
+            `“${assetDisplayName(source)}” is now the newest version of “${assetDisplayName(target)}”`,
+          );
+        }}
       />
       <ConfirmDialog
         open={pendingBulkDelete !== null}

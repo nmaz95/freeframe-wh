@@ -148,7 +148,7 @@ describe('the card holding the file-drag marking', () => {
   it('says what letting go will do, and only that card', () => {
     render(<AssetGrid assets={assets} projectId="p1" onDropVersionFiles={vi.fn()} fileDragTarget="a2" />)
 
-    const hints = screen.getAllByTestId('version-drop-hint')
+    const hints = screen.getAllByTestId('card-drop-hint')
     expect(hints).toHaveLength(1)
     expect(hints[0]).toHaveTextContent('Drop to add a new version')
   })
@@ -156,7 +156,7 @@ describe('the card holding the file-drag marking', () => {
   it('says nothing where versions cannot be added', () => {
     render(<AssetGrid assets={assets} projectId="p1" fileDragTarget="a2" />)
 
-    expect(screen.queryByTestId('version-drop-hint')).toBeNull()
+    expect(screen.queryByTestId('card-drop-hint')).toBeNull()
   })
 })
 
@@ -185,5 +185,86 @@ describe('what a version drop may hold', () => {
     expect(versionFileOf({ files: [], unreadable: 1, unreadableFolders: 0 })).toEqual({
       error: 'That file could not be read. Try dropping it again.',
     })
+  })
+})
+
+/**
+ * Dropping one card on another stacks the dragged asset as the newest
+ * versions of the other. What a drag holds cannot be read before the drop, so
+ * the grid goes by what it started dragging.
+ */
+describe('a card dropped on another card', () => {
+  const cardDrag = () => ({
+    dataTransfer: { types: ['application/json'], files: [], setData: vi.fn(), getData: () => '', dropEffect: 'none', effectAllowed: 'none' },
+  })
+  const card = (name: string) => screen.getByText(name).closest('[data-asset-card]')!
+
+  function drag(from: string, to: string) {
+    fireEvent.dragStart(card(from), cardDrag())
+    fireEvent.dragOver(card(to), cardDrag())
+  }
+
+  it('asks to stack the dragged asset on the one it was dropped on', () => {
+    const onStackAssets = vi.fn()
+    render(<AssetGrid assets={assets} projectId="p1" onStackAssets={onStackAssets} />)
+
+    drag('Clip 1', 'Clip 2')
+    expect(screen.getByTestId('card-drop-hint')).toHaveTextContent('Drop to stack as a new version')
+    fireEvent.drop(card('Clip 2'), cardDrag())
+
+    expect(onStackAssets).toHaveBeenCalledTimes(1)
+    expect(onStackAssets.mock.calls[0].map((a: Asset) => a.id)).toEqual(['a1', 'a2'])
+    expect(screen.queryByTestId('card-drop-hint')).toBeNull()
+  })
+
+  it('does not offer a card to itself', () => {
+    const onStackAssets = vi.fn()
+    render(<AssetGrid assets={assets} projectId="p1" onStackAssets={onStackAssets} />)
+
+    drag('Clip 1', 'Clip 1')
+    expect(screen.queryByTestId('card-drop-hint')).toBeNull()
+    fireEvent.drop(card('Clip 1'), cardDrag())
+
+    expect(onStackAssets).not.toHaveBeenCalled()
+  })
+
+  it('does not stack assets of different kinds', () => {
+    const onStackAssets = vi.fn()
+    const still = { ...makeAsset(3), asset_type: 'image' } as Asset
+    render(<AssetGrid assets={[...assets, still]} projectId="p1" onStackAssets={onStackAssets} />)
+
+    drag('Clip 3', 'Clip 1')
+    fireEvent.drop(card('Clip 1'), cardDrag())
+
+    expect(screen.queryByTestId('card-drop-hint')).toBeNull()
+    expect(onStackAssets).not.toHaveBeenCalled()
+  })
+
+  it('forgets the drag once it has ended somewhere else', () => {
+    const onStackAssets = vi.fn()
+    render(<AssetGrid assets={assets} projectId="p1" onStackAssets={onStackAssets} />)
+
+    fireEvent.dragStart(card('Clip 1'), cardDrag())
+    fireEvent.dragEnd(card('Clip 1'), cardDrag())
+    fireEvent.drop(card('Clip 2'), cardDrag())
+
+    expect(onStackAssets).not.toHaveBeenCalled()
+  })
+
+  it('takes down the marking when the card is dragged off again', () => {
+    render(<AssetGrid assets={assets} projectId="p1" onStackAssets={vi.fn()} />)
+
+    drag('Clip 1', 'Clip 2')
+    fireEvent.dragLeave(card('Clip 2'), cardDrag())
+
+    expect(screen.queryByTestId('card-drop-hint')).toBeNull()
+  })
+
+  it('is not offered where assets cannot be stacked', () => {
+    render(<AssetGrid assets={assets} projectId="p1" />)
+
+    drag('Clip 1', 'Clip 2')
+
+    expect(screen.queryByTestId('card-drop-hint')).toBeNull()
   })
 })

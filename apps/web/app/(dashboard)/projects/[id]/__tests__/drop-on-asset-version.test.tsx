@@ -8,7 +8,7 @@
  * Everything but the page, the drop region and the upload store is replaced.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, act } from '@testing-library/react'
+import { render, screen, act, fireEvent } from '@testing-library/react'
 import type { Asset } from '@/types'
 import type { Collected } from '@/lib/upload-folder-walk'
 
@@ -75,10 +75,15 @@ vi.mock('@/lib/api', async (orig) => ({
 // The page's grid stands in as what it was given for a drop on an asset.
 const grid = vi.hoisted(() => ({
   onDropVersionFiles: undefined as ((asset: Asset, dropped: Promise<Collected>) => void) | undefined,
+  onStackAssets: undefined as ((source: Asset, target: Asset) => void) | undefined,
 }))
 vi.mock('@/components/projects/asset-grid', () => ({
-  AssetGrid: (props: { onDropVersionFiles?: (asset: Asset, dropped: Promise<Collected>) => void }) => {
+  AssetGrid: (props: {
+    onDropVersionFiles?: (asset: Asset, dropped: Promise<Collected>) => void
+    onStackAssets?: (source: Asset, target: Asset) => void
+  }) => {
     grid.onDropVersionFiles = props.onDropVersionFiles
+    grid.onStackAssets = props.onStackAssets
     return <div data-testid="grid" />
   },
 }))
@@ -94,6 +99,7 @@ vi.mock('@/components/projects/share-create-dialog', () => ({ ShareCreateDialog:
 import ProjectDetailPage from '../page'
 import { ToastProvider } from '@/components/shared/toast'
 import { useUploadStore, __uploadQueueTesting as testing } from '@/stores/upload-store'
+import { api, ApiError } from '@/lib/api'
 
 const mov = (name: string) => new File([new Uint8Array(1)], name, { type: 'video/quicktime' })
 const holding = (...files: File[]): Promise<Collected> =>
@@ -122,6 +128,8 @@ beforeEach(() => {
   testing.reset()
   membership.role = 'editor'
   grid.onDropVersionFiles = undefined
+  grid.onStackAssets = undefined
+  vi.mocked(api.post).mockReset().mockResolvedValue({})
   startVersionUpload.mockReset().mockReturnValue('row-1')
   useUploadStore.setState({ files: [], panelOpen: false, startVersionUpload })
 })
@@ -168,5 +176,59 @@ describe('a file dropped on an asset', () => {
 
     expect(screen.getByTestId('grid')).toBeInTheDocument()
     expect(grid.onDropVersionFiles).toBeUndefined()
+  })
+})
+
+describe('a card dropped on another card', () => {
+  const later = { id: 'a2', project_id: 'p1', name: 'Spot 30s v2', asset_type: 'video' } as Asset
+
+  async function dropCardOnCard() {
+    renderPage()
+    await act(async () => grid.onStackAssets!(later, asset))
+  }
+
+  it('asks first, naming both, and stacks only on confirmation', async () => {
+    await dropCardOnCard()
+
+    expect(screen.getByText('Add “Spot 30s v2” as a new version of “Spot 30s”?')).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add as version' }))
+    })
+
+    expect(api.post).toHaveBeenCalledWith('/assets/a1/stack', { source_asset_id: 'a2' })
+    expect(await screen.findByText('“Spot 30s v2” is now the newest version of “Spot 30s”')).toBeInTheDocument()
+  })
+
+  it('does nothing when cancelled', async () => {
+    await dropCardOnCard()
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    })
+
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('keeps the question open and says why when the server refuses', async () => {
+    vi.mocked(api.post).mockRejectedValue(
+      new ApiError(409, 'One of these assets is still uploading or processing. Try again when it is ready.'),
+    )
+    await dropCardOnCard()
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add as version' }))
+    })
+
+    expect(await screen.findByText(/still uploading or processing/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add as version' })).toBeInTheDocument()
+  })
+
+  it('is not offered to someone who may not upload', () => {
+    membership.role = 'reviewer'
+    renderPage()
+
+    expect(grid.onStackAssets).toBeUndefined()
   })
 })

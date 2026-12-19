@@ -16,7 +16,7 @@ from ..models.comment import Comment, COMMENT_TREE_MAX_DEPTH
 from ..schemas.asset import (
     AssetResponse, AssetVersionResponse, AssetVersionChangeResponse, CurrentVersionUpdate,
     DeletedVersionResponse, AssetUpdate, StreamUrlResponse, MediaFileResponse,
-    DownloadOption, StatusCountsResponse,
+    DownloadOption, StatusCountsResponse, StackAssetRequest,
 )
 from ..schemas.notification import AssignmentUpdate
 from ..services.push_service import notify_push
@@ -37,7 +37,10 @@ from ..schemas.upload import (
 from ..services.storage import choose_part_size, get_allow_non_media_uploads, upload_guard_error
 from ..services.restore_rules import RESTORABLE_STATUSES, version_comes_back
 from ..services.versions import UNVIEWABLE_STATUSES, current_version, end_current_version, next_version_number
-from ..services.status_notifications import change_asset_status, get_default_status, live_statuses
+from ..services.status_notifications import (
+    change_asset_status, get_default_status, live_statuses, reset_asset_status_for_new_version,
+)
+from ..services.version_stack import stack_asset, stack_refusal
 from ..models.pipeline import AssetStatusDef
 from ..services.s3_service import create_multipart_upload
 from .upload import commit_initiated_upload, storage_initiate_error
@@ -927,6 +930,49 @@ def initiate_new_version(
         version_id=version.id,
         chunk_size_bytes=part_size,
     )
+
+
+@router.post("/assets/{asset_id}/stack", response_model=AssetResponse)
+def stack_onto_asset(
+    asset_id: uuid.UUID,
+    body: StackAssetRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Make another asset the newest versions of this one.
+
+    `source_asset_id` is the asset dropped on this one: its versions move
+    here and take the next numbers, with their comments and approvals, and it
+    leaves the grid. See `services.version_stack` for what moves and what
+    stays. As a new upload does, it puts the asset back at the default status.
+    Not undone by a restore: the source is not in the trash afterwards.
+    """
+    # Both rows locked, in id order, as every door that writes several assets
+    # takes them (see tests/test_asset_lock_order.py).
+    rows = {
+        a.id: a for a in db.query(Asset).filter(
+            Asset.id.in_([asset_id, body.source_asset_id]), Asset.deleted_at.is_(None),
+        ).order_by(Asset.id).with_for_update().all()
+    }
+    target, source = rows.get(asset_id), rows.get(body.source_asset_id)
+    if target is None or (source is None and body.source_asset_id != asset_id):
+        raise HTTPException(status_code=404, detail="Asset not found")
+    require_project_role(db, target.project_id, current_user, ProjectRole.editor)
+    source = source or target
+    if source.project_id != target.project_id:
+        require_project_role(db, source.project_id, current_user, ProjectRole.editor)
+    refusal = stack_refusal(db, source, target)
+    if refusal:
+        raise HTTPException(status_code=refusal[0], detail=refusal[1])
+    stack_asset(db, source, target)
+    db.commit()
+    try:
+        # Its own commit, and silent, as after an upload of a new version.
+        reset_asset_status_for_new_version(db, target, current_user)
+    except Exception:  # noqa: BLE001 - the stack is done; the status can be set by hand
+        db.rollback()
+    db.refresh(target)
+    return _build_asset_response(target, db)
 
 
 @router.patch("/assets/{asset_id}/assignment", response_model=AssetResponse)
