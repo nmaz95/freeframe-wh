@@ -101,6 +101,9 @@ def _build_response(db: Session, row: InstanceSettings | None, user: User) -> In
         compression_level_effective=(
             level_for_crf_offset(offset) if offset is not None else None
         ),
+        share_preview_thumbnails=(
+            (row.share_preview_thumbnails if row else True) if user.is_superadmin else None
+        ),
     )
 
 
@@ -151,6 +154,8 @@ def update_instance_settings(
         row.drive_root_folder_name = body.drive_root_folder_name.strip() or None
     if body.allow_non_media_uploads is not None:
         row.allow_non_media_uploads = body.allow_non_media_uploads
+    if body.share_preview_thumbnails is not None:
+        row.share_preview_thumbnails = body.share_preview_thumbnails
     # Presence of the key, not `is not None`, and only for this field: null is
     # a real instruction here ("go back to following TRANSCODER_CRF_OFFSET"),
     # which is why the column is nullable. Without it the setting is a one-way

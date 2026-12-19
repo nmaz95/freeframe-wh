@@ -20,6 +20,7 @@ import { VersionSwitcher } from '@/components/review/version-switcher'
 import { VERDICT_ROW_CLASS, VerdictControls } from '@/components/review/verdict-controls'
 import { ShareDialog } from '@/components/review/share-dialog'
 import { ThumbnailMenu, withThumbnailChoice } from '@/components/review/thumbnail-menu'
+import { videoPoster, type PosterAfterChange } from '@/lib/video-poster'
 import { CompareOverlay } from '@/components/review/compare/compare-overlay'
 import { useReviewStore } from '@/stores/review-store'
 import { useAuthStore } from '@/stores/auth-store'
@@ -76,6 +77,8 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const { statuses, statusFor, rankOf } = useAssetStatuses()
   const { confirmStatusChange, statusConfirmDialog } = useStatusChangeConfirm()
   const { currentVersion, isDrawingMode, focusedCommentId, playheadTime, seekTo, setFocusedCommentId, setActiveAnnotation, setCurrentVersion } = useReviewStore()
+  // The thumbnail the menu last set or reset, by version: see videoPoster.
+  const [posterAfterChange, setPosterAfterChange] = useState<PosterAfterChange | null>(null)
   const { user, isSuperAdmin } = useAuthStore()
   const startVersionUpload = useUploadStore((s) => s.startVersionUpload)
   const toast = useToast()
@@ -509,6 +512,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             assetId={asset.id}
             comments={comments}
             className="flex-1 min-h-0"
+            poster={videoPoster(currentVersion, asset.thumbnail_url, posterAfterChange)}
             transportExtra={
               // A chosen thumbnail (#703), in the transport bar beside the
               // playhead "Use current frame" reads. Editors and owners, the
@@ -528,6 +532,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
                         if (shown?.id === currentVersion.id) {
                           setCurrentVersion(withThumbnailChoice(shown, result.custom))
                         }
+                        setPosterAfterChange({ versionId: currentVersion.id, url: result.thumbnail_url })
                         refetchVersions()
                         // The grid's thumbnails come from the folder listing.
                         void globalMutate(
