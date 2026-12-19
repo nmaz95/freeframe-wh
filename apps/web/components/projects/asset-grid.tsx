@@ -291,6 +291,72 @@ export function AssetGrid({
     if (!source || source.id === target.id || source.asset_type !== target.asset_type) return null
     return source
   }
+
+  /** Starts dragging an asset, from its card or its list row. Dragging one of
+   *  a selection drags the whole selection, its folders included. */
+  const startAssetDrag = (asset: Asset, e: React.DragEvent) => {
+    const inSelection = selectedAssetIds.has(asset.id)
+    const ids = inSelection ? Array.from(selectedIds) : [asset.id]
+    const folderIds = inSelection ? Array.from(selectedFolderIds) : []
+    setDraggedCards({ assetIds: ids, folderIds })
+    e.dataTransfer.setData('application/json', JSON.stringify({ assetIds: ids, folderIds }))
+    e.dataTransfer.effectAllowed = 'move'
+  }
+  /** An asset as a drop target, as a card or a list row: for a file from the
+   *  desktop (a new version) and for another asset (stacked as versions). */
+  const assetDropProps = (asset: Asset) =>
+    joinDropHandlers(
+      versionDropHandlers(
+        asset.id,
+        dropVersion ? (dropped) => dropVersion(asset, dropped) : undefined,
+        onFileDragOverFolder,
+      ),
+      onStackAssets
+        ? stackDropHandlers(
+            () => stackSourceFor(asset) !== null,
+            (over) => setStackTarget((cur) => (over ? asset.id : cur === asset.id ? null : cur)),
+            () => {
+              const source = stackSourceFor(asset)
+              setDraggedCards(null)
+              if (source) onStackAssets(source, asset)
+            },
+          )
+        : {},
+    )
+  /** What letting go over `asset` would do, while a drag it would take is over it. */
+  const dropHintFor = (asset: Asset): string | null =>
+    dropVersion && fileDragTarget === asset.id
+      ? 'Drop to add a new version'
+      : stackTarget === asset.id
+        ? 'Drop to stack as a new version'
+        : null
+
+  // A folder's row in the list as a target for the rows dragged onto it, as
+  // its card is in the grid. The grid's cards do this themselves (FolderCard);
+  // the list's rows are plain markup, so the grid does it for them.
+  const [moveTarget, setMoveTarget] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    const end = () => setMoveTarget(null)
+    window.addEventListener('dragend', end, true)
+    return () => window.removeEventListener('dragend', end, true)
+  }, [])
+  const folderRowDropProps = (folder: Folder) => {
+    const moving = () => {
+      const dragged = getDraggedCards()
+      if (!onDropToFolder || shareMode || !dragged) return null
+      // A folder is not moved into itself.
+      return dragged.folderIds.includes(folder.id) ? null : dragged
+    }
+    return stackDropHandlers(
+      () => moving() !== null,
+      (over) => setMoveTarget((cur) => (over ? folder.id : cur === folder.id ? null : cur)),
+      () => {
+        const dragged = moving()
+        setDraggedCards(null)
+        if (dragged) onDropToFolder?.(folder.id, dragged.assetIds, dragged.folderIds)
+      },
+    )
+  }
   React.useEffect(() => {
     if (!selectionBarUp) return
     return claimTabBar()
@@ -657,44 +723,9 @@ export function AssetGrid({
                 statuses={statuses}
                 onSetStatus={onAssetSetStatus ? (s) => onAssetSetStatus(asset, s) : undefined}
                 contextMenu={selectionMenuFor('asset', asset.id)}
-                dropProps={joinDropHandlers(
-                  versionDropHandlers(
-                    asset.id,
-                    dropVersion ? (dropped) => dropVersion(asset, dropped) : undefined,
-                    onFileDragOverFolder,
-                  ),
-                  onStackAssets
-                    ? stackDropHandlers(
-                        () => stackSourceFor(asset) !== null,
-                        (over) => setStackTarget((cur) => (over ? asset.id : cur === asset.id ? null : cur)),
-                        () => {
-                          const source = stackSourceFor(asset)
-                          setDraggedCards(null)
-                          if (source) onStackAssets(source, asset)
-                        },
-                      )
-                    : {},
-                )}
-                dropHint={
-                  dropVersion && fileDragTarget === asset.id
-                    ? 'Drop to add a new version'
-                    : stackTarget === asset.id
-                      ? 'Drop to stack as a new version'
-                      : null
-                }
-                onDragStart={(e: React.DragEvent) => {
-                  // Dragging one of a selection drags the whole selection,
-                  // its folders included.
-                  const inSelection = selectedAssetIds.has(asset.id)
-                  const ids = inSelection ? Array.from(selectedIds) : [asset.id]
-                  const folderIds = inSelection ? Array.from(selectedFolderIds) : []
-                  setDraggedCards({ assetIds: ids, folderIds })
-                  e.dataTransfer.setData(
-                    'application/json',
-                    JSON.stringify({ assetIds: ids, folderIds }),
-                  )
-                  e.dataTransfer.effectAllowed = 'move'
-                }}
+                dropProps={assetDropProps(asset)}
+                dropHint={dropHintFor(asset)}
+                onDragStart={(e: React.DragEvent) => startAssetDrag(asset, e)}
               />
             </div>
           ))}
@@ -749,10 +780,13 @@ export function AssetGrid({
                 {(folderMenu) => (
               <ContextMenuArea items={selectionMenuFor('folder', folder.id) ?? folderMenu}>
               <div
+                {...folderRowDropProps(folder)}
+                data-folder-row
                 className={cn(
                   'group flex items-center gap-4 px-3 py-2.5 transition-colors hover:bg-bg-hover cursor-pointer',
                   i !== folders!.length - 1 || filtered.length > 0 ? 'border-b border-border' : '',
                   isFolderSelected && 'bg-accent/5',
+                  moveTarget === folder.id && 'bg-accent/15 ring-2 ring-inset ring-accent',
                 )}
                 onClick={(e) => {
                   if (handleModifierClick('folder', folder.id, e)) return
@@ -854,19 +888,30 @@ export function AssetGrid({
                 onClick={(e) => handleAssetClick(asset, e)}
                 onMouseDown={suppressShiftTextSelection}
                 onDoubleClick={() => onAssetOpen?.(asset)}
-                {...versionDropHandlers(
-                  asset.id,
-                  dropVersion ? (dropped) => dropVersion(asset, dropped) : undefined,
-                  onFileDragOverFolder,
-                )}
-                title={dropVersion && fileDragTarget === asset.id ? 'Drop to add a new version' : undefined}
+                // Draggable as its card is: onto a folder to move it, onto
+                // another asset to stack it as a version.
+                draggable={!shareMode}
+                data-asset-card
+                onDragStart={(e) => startAssetDrag(asset, e)}
+                {...assetDropProps(asset)}
+                title={dropHintFor(asset) ?? undefined}
                 className={cn(
-                  'group flex items-center gap-4 px-3 py-2 transition-colors hover:bg-bg-hover cursor-pointer',
+                  'group relative flex items-center gap-4 px-3 py-2 transition-colors hover:bg-bg-hover cursor-pointer',
                   i !== filtered.length - 1 && 'border-b border-border',
-                  dropVersion && fileDragTarget === asset.id && 'bg-accent/15 ring-2 ring-inset ring-accent',
+                  dropHintFor(asset) && 'bg-accent/15 ring-2 ring-inset ring-accent',
                   selectedAssetId === asset.id ? 'bg-accent/10' : selectedAssetIds.has(asset.id) && 'bg-accent/5',
                 )}
               >
+                {/* What letting go will do, over the row's right half so the
+                    name stays readable; deaf to the pointer. */}
+                {dropHintFor(asset) && (
+                  <span
+                    data-testid="card-drop-hint"
+                    className="pointer-events-none absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-md bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground shadow"
+                  >
+                    {dropHintFor(asset)}
+                  </span>
+                )}
                 {/* Square thumbnail with checkbox overlay */}
                 <div className="relative h-10 w-10 shrink-0 rounded-md bg-bg-tertiary overflow-hidden flex items-center justify-center">
                   {thumb ? (

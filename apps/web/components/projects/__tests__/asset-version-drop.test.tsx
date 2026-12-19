@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { AssetGrid } from '../asset-grid'
 import { versionFileOf } from '../version-drop'
-import type { Asset } from '@/types'
+import type { Asset, Folder } from '@/types'
 import type { Collected } from '@/lib/upload-folder-walk'
 import { folderDrop } from '@/test/folder-drop'
 
@@ -189,11 +189,15 @@ describe('what a version drop may hold', () => {
 })
 
 /**
- * Dropping one card on another stacks the dragged asset as the newest
- * versions of the other. What a drag holds cannot be read before the drop, so
+ * Dropping one asset on another, card on card or row on row, stacks the
+ * dragged asset as the newest versions of the other. What a drag holds cannot be read before the drop, so
  * the grid goes by what it started dragging.
  */
-describe('a card dropped on another card', () => {
+describe.each(['grid', 'list'])('an asset dropped on another asset in the %s', (layout) => {
+  beforeEach(() => {
+    view.layout = layout
+  })
+
   const cardDrag = () => ({
     dataTransfer: { types: ['application/json'], files: [], setData: vi.fn(), getData: () => '', dropEffect: 'none', effectAllowed: 'none' },
   })
@@ -266,5 +270,56 @@ describe('a card dropped on another card', () => {
     drag('Clip 1', 'Clip 2')
 
     expect(screen.queryByTestId('card-drop-hint')).toBeNull()
+  })
+})
+
+/**
+ * The list's rows are draggable as the grid's cards are, so a row can be
+ * moved into a folder's row. Before, nothing in the list could be dragged.
+ */
+describe('an asset row dragged onto a folder row in the list', () => {
+  const folder = { id: 'f1', name: 'Selects', project_id: 'p1', parent_id: null, item_count: 0, created_at: '2026-01-01T00:00:00Z' } as unknown as Folder
+  const cardDrag = () => ({
+    dataTransfer: { types: ['application/json'], files: [], setData: vi.fn(), getData: () => '', dropEffect: 'none', effectAllowed: 'none' },
+  })
+  const row = (name: string) => screen.getByText(name).closest('[data-asset-card]')!
+  const folderRow = () => screen.getByText('Selects').closest('[data-folder-row]')!
+
+  beforeEach(() => {
+    view.layout = 'list'
+  })
+
+  it('moves the asset into the folder', () => {
+    const onDropToFolder = vi.fn()
+    render(<AssetGrid assets={assets} projectId="p1" folders={[folder]} onDropToFolder={onDropToFolder} />)
+
+    fireEvent.dragStart(row('Clip 1'), cardDrag())
+    fireEvent.dragOver(folderRow(), cardDrag())
+    expect(folderRow().className).toContain('ring-accent')
+    fireEvent.drop(folderRow(), cardDrag())
+
+    expect(onDropToFolder).toHaveBeenCalledWith('f1', ['a1'], [])
+    expect(folderRow().className).not.toContain('ring-accent')
+  })
+
+  it('leaves a file drag to the region behind', () => {
+    const onDropToFolder = vi.fn()
+    const regionDrop = vi.fn()
+    render(
+      <div onDrop={regionDrop}>
+        <AssetGrid assets={assets} projectId="p1" folders={[folder]} onDropToFolder={onDropToFolder} />
+      </div>,
+    )
+
+    fireEvent.drop(folderRow(), fileDrag())
+
+    expect(onDropToFolder).not.toHaveBeenCalled()
+    expect(regionDrop).toHaveBeenCalledTimes(1)
+  })
+
+  it('makes no row draggable while picking assets for a share link', () => {
+    render(<AssetGrid assets={assets} projectId="p1" shareMode />)
+
+    expect(row('Clip 1')).toHaveAttribute('draggable', 'false')
   })
 })
