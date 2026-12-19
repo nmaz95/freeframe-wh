@@ -208,6 +208,22 @@ Rules for agents:
 - **Don't cut releases or tags** unless explicitly asked — releases are manual and CHANGELOG-driven.
 - Default user-facing install/deploy instructions to `stable` (see the README "Release channels" table).
 
+### This fork (`nmaz95/freeframe-wh`): production runs from `main` only
+
+The rules above describe upstream (`Techiebutler/freeframe`). In this fork they change as follows:
+
+- **`origin/main` is the production branch, and the only one.** The production instance is built
+  and deployed from `main`, never from a `feat/*`, `fix/*` or `merge/*` branch. Before a deploy,
+  check that the checkout is on `main`, clean, and equal to `origin/main`; if it is not, stop and
+  say so instead of deploying.
+- **Work happens on a branch and reaches production by being merged into `main`.** Branch from
+  `main` (`feat/<slug>`, `fix/<slug>`), run the checks, merge into `main`, push, then deploy. A
+  branch that is not in `main` is not in production, whatever it contains.
+- **Upstream comes in through `main` too.** Merge `upstream/main` (or a `vX.Y.Z` tag) on a
+  `merge/<slug>` branch, resolve, run the checks, then merge that branch into `main`. Never
+  re-parent the fork's Alembic migrations: add a merge revision when upstream brings a new head.
+- **Never force-push `main`.**
+
 ---
 
 ## Finding things & getting help
