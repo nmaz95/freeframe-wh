@@ -10,7 +10,10 @@ import pytest
 import yaml
 
 PROD_COMPOSE = Path(__file__).resolve().parents[3] / "docker-compose.prod.yml"
-CELERY_SERVICES = {"worker", "email_worker", "maintenance_worker", "webhook_worker", "beat"}
+# delivery_worker is the fork's Google Drive deliveries queue.
+CELERY_SERVICES = {
+    "worker", "email_worker", "maintenance_worker", "webhook_worker", "delivery_worker", "beat",
+}
 
 
 def _celery_services():

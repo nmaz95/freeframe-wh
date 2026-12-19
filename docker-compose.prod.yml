@@ -257,7 +257,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: sh -c "celery -A apps.api.tasks.celery_app worker -Q delivery -c $${DELIVERY_CONCURRENCY:-2} --loglevel=$${CELERY_LOGLEVEL:-info}"
+    init: true
+    command: sh -c "exec celery -A apps.api.tasks.celery_app worker -Q delivery -c $${DELIVERY_CONCURRENCY:-2} --loglevel=$${CELERY_LOGLEVEL:-info}"
     restart: unless-stopped
 
   beat:
