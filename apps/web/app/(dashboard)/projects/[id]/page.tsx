@@ -36,6 +36,8 @@ import { useAllowNonMediaUploads } from "@/hooks/use-instance-settings";
 import { AssetTypeIcon } from "@/components/shared/file-type-icon";
 import { assetTypeLabel, assetDisplayName } from "@/lib/file-kinds";
 import { useFileDropRegion } from "@/components/projects/use-file-drop-region";
+import { versionFileOf } from "@/components/projects/version-drop";
+import { useUploadStore } from "@/stores/upload-store";
 import { startDrop } from "@/lib/upload-drop";
 import { currentSubject } from "@/lib/upload-owner";
 import type { Collected } from "@/lib/upload-folder-walk";
@@ -94,6 +96,7 @@ export default function ProjectDetailPage() {
   // The Upload menu, opened from the toolbar button or the empty state.
   const [uploadMenuOpen, setUploadMenuOpen] = React.useState(false);
   const allowNonMedia = useAllowNonMediaUploads();
+  const startVersionUpload = useUploadStore((s) => s.startVersionUpload);
   const [selectedAsset, setSelectedAsset] =
     React.useState<AssetResponse | null>(null);
   const [shareLinksExpanded, setShareLinksExpanded] = React.useState(true);
@@ -679,11 +682,39 @@ export default function ProjectDetailPage() {
     fileDragTarget: fileDragFolderId,
     setFolderTarget,
     onDropToFolder: handleDropFilesToFolder,
+    endFileDrag,
   } = useFileDropRegion({
     enabled: canDropFiles,
     currentFolderId,
     onUploadFiles: startDroppedUploads,
   });
+
+  // A file dropped on an asset is a new version of it, as "Upload new
+  // version" on the review page is. One file only (`versionFileOf`); whether
+  // its type suits the asset is the server's answer, shown on the upload's row.
+  const handleDropVersion = React.useCallback(
+    (asset: Asset, dropped: Promise<Collected>) => {
+      endFileDrag();
+      void dropped.then((collected) => {
+        const picked = versionFileOf(collected);
+        if ("error" in picked) {
+          toast.error(picked.error);
+          return;
+        }
+        // No row without a session: the upload would belong to nobody.
+        const row = startVersionUpload(
+          picked.file,
+          asset.id,
+          asset.name,
+          asset.project_id,
+          project?.name,
+        );
+        if (row === null) toast.error("Sign in to upload");
+        else toast.info(`Uploading a new version of ${assetDisplayName(asset)}`);
+      });
+    },
+    [endFileDrag, startVersionUpload, project?.name, toast],
+  );
 
   // A pick from the Upload menu starts at once, into the folder on screen.
   // The menu is only offered once the role allows uploading, so there is
@@ -1159,6 +1190,11 @@ export default function ProjectDetailPage() {
               onDropFilesToFolder={canDropFiles ? handleDropFilesToFolder : undefined}
               onFileDragOverFolder={canDropFiles ? setFolderTarget : undefined}
               fileDragTarget={fileDragFolderId}
+              // Only once the role is known to allow it: a drop held while the
+              // members load is a new asset in the folder, as before.
+              onDropVersionFiles={
+                canDropFiles && dropRole === "allow" ? handleDropVersion : undefined
+              }
               onDropToFolder={async (targetFolderId, assetIds, folderIds) => {
                 try {
                   await bulkMove(assetIds, folderIds, targetFolderId);

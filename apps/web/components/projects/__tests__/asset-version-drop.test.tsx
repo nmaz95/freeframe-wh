@@ -1,0 +1,189 @@
+/**
+ * Dropping a file on an asset, in the grid or the list, to add a version.
+ *
+ * Before this the only way to add a version was to open the asset and use
+ * "Upload new version" there; a file dropped on a card went to the region
+ * behind it and became a new asset in the folder.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent } from '@testing-library/react'
+import { AssetGrid } from '../asset-grid'
+import { versionFileOf } from '../version-drop'
+import type { Asset } from '@/types'
+import type { Collected } from '@/lib/upload-folder-walk'
+import { folderDrop } from '@/test/folder-drop'
+
+const view = vi.hoisted(() => ({ layout: 'grid' }))
+vi.mock('@/stores/view-store', () => ({
+  useViewStore: () => ({
+    layout: view.layout,
+    cardSize: 'M',
+    aspectRatio: 'landscape',
+    thumbnailScale: 'fill',
+    showCardInfo: true,
+    titleLines: '2',
+    flattenFolders: false,
+    showFileSize: true,
+    showUploader: true,
+    sortKey: 'custom',
+    sortDirection: 'asc',
+  }),
+}))
+
+function makeAsset(n: number): Asset {
+  return {
+    id: `a${n}`,
+    project_id: 'p1',
+    name: `Clip ${n}`,
+    description: null,
+    asset_type: 'video',
+    status: 'in_review',
+    rating: null,
+    assignee_id: null,
+    folder_id: null,
+    due_date: null,
+    keywords: [],
+    created_by: 'u1',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    deleted_at: null,
+  } as Asset
+}
+
+const assets = [makeAsset(1), makeAsset(2)]
+const file = new File(['x'], 'clip-v2.mov', { type: 'video/quicktime' })
+const fileDrag = () => ({ dataTransfer: { types: ['Files'], files: [file], dropEffect: 'none' } })
+
+beforeEach(() => {
+  view.layout = 'grid'
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false, media: query,
+    addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+  }))
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe.each(['grid', 'list'])('a file dropped on an asset in the %s', (layout) => {
+  beforeEach(() => {
+    view.layout = layout
+  })
+
+  it('is handed on as a version of that asset, and not to the region behind', async () => {
+    const onDropVersionFiles = vi.fn()
+    const regionDrop = vi.fn()
+    render(
+      <div onDrop={regionDrop}>
+        <AssetGrid assets={assets} projectId="p1" onDropVersionFiles={onDropVersionFiles} />
+      </div>,
+    )
+
+    fireEvent.drop(screen.getByText('Clip 2'), fileDrag())
+
+    expect(onDropVersionFiles).toHaveBeenCalledTimes(1)
+    expect(onDropVersionFiles.mock.calls[0][0].id).toBe('a2')
+    const collected: Collected = await onDropVersionFiles.mock.calls[0][1]
+    expect(collected.files).toEqual([{ file, dirs: [] }])
+    expect(regionDrop).not.toHaveBeenCalled()
+  })
+
+  it('claims the file-drag marking while the file is over it and gives it back on leaving', () => {
+    const onFileDragOverFolder = vi.fn()
+    render(
+      <AssetGrid
+        assets={assets}
+        projectId="p1"
+        onDropVersionFiles={vi.fn()}
+        onFileDragOverFolder={onFileDragOverFolder}
+      />,
+    )
+    const target = screen.getByText('Clip 1')
+
+    fireEvent.dragEnter(target, fileDrag())
+    fireEvent.dragOver(target, fileDrag())
+    expect(onFileDragOverFolder).toHaveBeenLastCalledWith('a1')
+
+    fireEvent.dragLeave(target, fileDrag())
+    expect(onFileDragOverFolder).toHaveBeenLastCalledWith(null, 'a1')
+  })
+
+  it('leaves the drop to the region when versions cannot be added here', () => {
+    const regionDrop = vi.fn()
+    render(
+      <div onDrop={regionDrop}>
+        <AssetGrid assets={assets} projectId="p1" />
+      </div>,
+    )
+
+    fireEvent.drop(screen.getByText('Clip 1'), fileDrag())
+
+    expect(regionDrop).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not take a card being moved', () => {
+    const onDropVersionFiles = vi.fn()
+    render(<AssetGrid assets={assets} projectId="p1" onDropVersionFiles={onDropVersionFiles} />)
+
+    fireEvent.drop(screen.getByText('Clip 1'), {
+      dataTransfer: { types: ['application/json'], files: [], getData: () => '{"assetIds":["a2"]}' },
+    })
+
+    expect(onDropVersionFiles).not.toHaveBeenCalled()
+  })
+
+  it('is not offered while picking assets for a share link', () => {
+    const onDropVersionFiles = vi.fn()
+    render(<AssetGrid assets={assets} projectId="p1" shareMode onDropVersionFiles={onDropVersionFiles} />)
+
+    fireEvent.drop(screen.getByText('Clip 1'), fileDrag())
+
+    expect(onDropVersionFiles).not.toHaveBeenCalled()
+  })
+})
+
+describe('the card holding the file-drag marking', () => {
+  it('says what letting go will do, and only that card', () => {
+    render(<AssetGrid assets={assets} projectId="p1" onDropVersionFiles={vi.fn()} fileDragTarget="a2" />)
+
+    const hints = screen.getAllByTestId('version-drop-hint')
+    expect(hints).toHaveLength(1)
+    expect(hints[0]).toHaveTextContent('Drop to add a new version')
+  })
+
+  it('says nothing where versions cannot be added', () => {
+    render(<AssetGrid assets={assets} projectId="p1" fileDragTarget="a2" />)
+
+    expect(screen.queryByTestId('version-drop-hint')).toBeNull()
+  })
+})
+
+describe('what a version drop may hold', () => {
+  const one = (f: File, dirs: string[] = []) => ({ file: f, dirs })
+
+  it('is one loose file', () => {
+    expect(versionFileOf({ files: [one(file)], unreadable: 0, unreadableFolders: 0 })).toEqual({ file })
+  })
+
+  it('is not several files', () => {
+    const other = new File(['y'], 'b.mov')
+    expect(versionFileOf({ files: [one(file), one(other)], unreadable: 0, unreadableFolders: 0 })).toEqual({
+      error: 'Drop a single file on an asset to add a version',
+    })
+  })
+
+  it('is not a folder, even one holding a single file', async () => {
+    const drop = folderDrop('Shoot', ['a.mov'])
+    const { collectDataTransfer } = await import('@/lib/upload-folder-walk')
+    const collected = await collectDataTransfer(drop.dataTransfer as unknown as DataTransfer)
+    expect(versionFileOf(collected)).toEqual({ error: 'Drop a single file on an asset to add a version' })
+  })
+
+  it('says so when the one file could not be read', () => {
+    expect(versionFileOf({ files: [], unreadable: 1, unreadableFolders: 0 })).toEqual({
+      error: 'That file could not be read. Try dropping it again.',
+    })
+  })
+})

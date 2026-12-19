@@ -2,7 +2,7 @@
 
 import { assetDisplayName } from '@/lib/file-kinds'
 import * as React from 'react'
-import { MoreHorizontal, Check, FolderIcon } from 'lucide-react'
+import { MoreHorizontal, Check, FolderIcon, Layers } from 'lucide-react'
 import { cn, formatRelativeTime, formatBytes } from '@/lib/utils'
 import type { Asset, AssetStatusDef, DownloadOption, User, VerdictSummary } from '@/types'
 import { AssetTypeIcon } from '@/components/shared/file-type-icon'
@@ -14,6 +14,8 @@ import { VerdictBadge } from '@/components/review/verdict-badge'
 import { VERDICTS_UI, verdictTone } from '@/lib/verdicts'
 import { AssetMenuItems } from './menus/asset-menu'
 import type { AspectRatio, ThumbnailScale, TitleLines } from '@/stores/view-store'
+import type { Collected } from '@/lib/upload-folder-walk'
+import { versionDropHandlers } from './version-drop'
 
 const aspectMap = {
   landscape: 'aspect-[16/10]',
@@ -38,6 +40,13 @@ interface AssetCardProps {
   selected?: boolean
   onSelect?: (e: React.MouseEvent) => void
   onDragStart?: (e: React.DragEvent) => void
+  /** A file dropped on the card becomes a new version of the asset, as
+   *  `collectDataTransfer` reads it. Absent = not offered. */
+  onDropVersion?: (dropped: Promise<Collected>) => void
+  /** Tells the region above that a file drag is over this card. See FolderCard. */
+  onFileDragOver?: (id: string | null, from?: string) => void
+  /** Whether this card is the current file-drag target; owned by the region. */
+  versionDropActive?: boolean
   onShare?: () => void
   /** `rendition` is a DownloadOption id; left out, the server picks. */
   onDownload?: (rendition?: string) => void
@@ -79,6 +88,9 @@ export function AssetCard({
   selected = false,
   onSelect,
   onDragStart,
+  onDropVersion,
+  onFileDragOver,
+  versionDropActive = false,
   onShare,
   onDownload,
   loadDownloadOptions,
@@ -122,10 +134,13 @@ export function AssetCard({
     <div
       draggable
       onDragStart={onDragStart}
+      {...versionDropHandlers(asset.id, onDropVersion, onFileDragOver)}
       className={cn(
         'group flex flex-col rounded-lg overflow-hidden transition-all duration-150 cursor-pointer',
         'border-2',
-        selected
+        versionDropActive
+          ? 'border-accent bg-accent/5 shadow-lg shadow-accent/10'
+          : selected
           ? 'border-accent bg-accent/5 shadow-lg shadow-accent/10'
           : 'border-transparent [@media(hover:hover)]:hover:border-border-focus',
         className,
@@ -202,6 +217,21 @@ export function AssetCard({
             className="absolute top-2 right-2 flex items-center bg-bg-primary/80 backdrop-blur-sm rounded-md px-1.5 py-0.5"
           >
             <VerdictBadge summary={verdictSummary} />
+          </div>
+        )}
+
+        {/* A file is over the card: letting go adds it as a version. Over
+            everything else on the thumbnail, and deaf to the pointer so the
+            drag keeps one target. */}
+        {versionDropActive && (
+          <div
+            data-testid="version-drop-hint"
+            className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 bg-accent/25 backdrop-blur-[2px] text-white"
+          >
+            <Layers className="h-6 w-6 drop-shadow" aria-hidden />
+            <span className="rounded-md bg-black/60 px-2 py-0.5 text-xs font-medium">
+              Drop to add a new version
+            </span>
           </div>
         )}
       </div>

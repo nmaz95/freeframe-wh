@@ -13,6 +13,7 @@ import { AssetCard } from './asset-card'
 import { FolderCard } from './folder-card'
 import { AssetMenuItems } from './menus/asset-menu'
 import { WithFolderMenu } from './menus/folder-menu'
+import { versionDropHandlers } from './version-drop'
 import { SelectionMenuItems, type SelectionActions } from './menus/selection-menu'
 import { ChangeStatusDropdown } from './menus/status-menu'
 import { useMobileShellStore } from '@/stores/mobile-shell-store'
@@ -65,8 +66,11 @@ interface AssetGridProps {
   onDropFilesToFolder?: (targetFolderId: string, dropped: Promise<Collected>) => void
   /** See FolderCard: lets the region above shrink its marking to one folder. */
   onFileDragOverFolder?: (folderId: string | null, from?: string) => void
-  /** Which folder holds the file-drag marking. See FolderCard. */
+  /** Which folder, or asset, holds the file-drag marking. See FolderCard. */
   fileDragTarget?: string | null
+  /** A file dropped on an asset becomes a new version of it. Absent = not
+   *  offered (no upload right, or a view that takes no uploads). */
+  onDropVersionFiles?: (asset: Asset, dropped: Promise<Collected>) => void
   /** Share selection mode */
   shareMode?: boolean
   onShareModeChange?: (active: boolean) => void
@@ -155,6 +159,7 @@ export function AssetGrid({
   onDropFilesToFolder,
   onFileDragOverFolder,
   fileDragTarget,
+  onDropVersionFiles,
   shareMode = false,
   onShareModeChange,
   onCreateShareLink,
@@ -259,6 +264,8 @@ export function AssetGrid({
   // out and on unmount, whichever comes first.
   const claimTabBar = useMobileShellStore((s) => s.claimTabBar)
   const selectionBarUp = !shareMode && totalSelected > 0
+  // Picking assets for a share link is not the moment to upload onto one.
+  const dropVersion = shareMode ? undefined : onDropVersionFiles
   React.useEffect(() => {
     if (!selectionBarUp) return
     return claimTabBar()
@@ -625,6 +632,9 @@ export function AssetGrid({
                 statuses={statuses}
                 onSetStatus={onAssetSetStatus ? (s) => onAssetSetStatus(asset, s) : undefined}
                 contextMenu={selectionMenuFor('asset', asset.id)}
+                onDropVersion={dropVersion ? (dropped) => dropVersion(asset, dropped) : undefined}
+                onFileDragOver={dropVersion ? onFileDragOverFolder : undefined}
+                versionDropActive={!!dropVersion && fileDragTarget === asset.id}
                 onDragStart={(e: React.DragEvent) => {
                   // Dragging one of a selection drags the whole selection,
                   // its folders included.
@@ -796,9 +806,16 @@ export function AssetGrid({
                 onClick={(e) => handleAssetClick(asset, e)}
                 onMouseDown={suppressShiftTextSelection}
                 onDoubleClick={() => onAssetOpen?.(asset)}
+                {...versionDropHandlers(
+                  asset.id,
+                  dropVersion ? (dropped) => dropVersion(asset, dropped) : undefined,
+                  onFileDragOverFolder,
+                )}
+                title={dropVersion && fileDragTarget === asset.id ? 'Drop to add a new version' : undefined}
                 className={cn(
                   'group flex items-center gap-4 px-3 py-2 transition-colors hover:bg-bg-hover cursor-pointer',
                   i !== filtered.length - 1 && 'border-b border-border',
+                  dropVersion && fileDragTarget === asset.id && 'bg-accent/15 ring-2 ring-inset ring-accent',
                   selectedAssetId === asset.id ? 'bg-accent/10' : selectedAssetIds.has(asset.id) && 'bg-accent/5',
                 )}
               >

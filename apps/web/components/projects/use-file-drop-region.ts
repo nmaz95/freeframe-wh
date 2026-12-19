@@ -182,6 +182,15 @@ export function useFileDropRegion({
     [setFolderTarget, onUploadFiles],
   );
 
+  /** A target that is not a folder -- an asset taking the file as a new
+   *  version -- took the drop and deals with the file itself. The region never
+   *  sees that drop, so its marking comes down through this and nothing else. */
+  const endFileDrag = React.useCallback(() => {
+    setFolderTarget(null);
+    setIsFileDragOver(false);
+    dropDepth.current = 0;
+  }, [setFolderTarget]);
+
   return {
     regionRef,
     /** Spread onto the element that is the drop target. */
@@ -191,5 +200,6 @@ export function useFileDropRegion({
     fileDragTarget,
     setFolderTarget,
     onDropToFolder,
+    endFileDrag,
   };
 }
