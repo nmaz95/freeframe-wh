@@ -1,0 +1,8 @@
+{
+  "name": "freeframe-resolve",
+  "version": "0.1.0",
+  "description": "FreeFrame panel for DaVinci Resolve Studio",
+  "main": "main.js",
+  "license": "MIT",
+  "private": true
+}
