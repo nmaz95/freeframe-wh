@@ -4,7 +4,8 @@ import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from 'lucide-react'
 import { cn, formatTimecode } from '@/lib/utils'
-import { frameStep, markerPosition, type SideTiming } from '@/lib/compare-time'
+import { frameStep, localTime, markerPosition, type SideTiming } from '@/lib/compare-time'
+import { formatMediaTime, type MediaTiming } from '@/lib/timecode'
 import { getAvatarColor } from '@/components/review/progress-bar'
 import { Avatar } from '@/components/shared/avatar'
 
@@ -38,6 +39,22 @@ interface CompareScrubberProps {
   labelB: string
   /** Reset both per-side offsets back to 0 (re-sync the two sides). */
   onResetOffsets(): void
+  /** Each side's file, for its own timecode. Without them times count from zero. */
+  mediaTimingA?: MediaTiming
+  mediaTimingB?: MediaTiming
+  /** Show each side's own timecode instead of counting from zero. */
+  sourceTimecode?: boolean
+  /** The toggle is offered only with this: when a side's file has a timecode. */
+  onSourceTimecodeChange?(value: boolean): void
+}
+
+/** A time on one side, in that side's own timecode or from zero. */
+function sideTimecode(seconds: number, timing: MediaTiming | undefined, fps: number | null | undefined, source: boolean): string {
+  return formatMediaTime(seconds, {
+    format: 'timecode',
+    origin: source ? 'source' : 'zero',
+    timing: timing ?? { fps: fps ?? null, startTimecode: null },
+  })
 }
 
 // ─── Marker dot + hover preview (mirrors progress-bar.tsx's CommentMarker) ────
@@ -48,7 +65,7 @@ function ScrubberCommentMarker({
   marker,
   side,
   leftPercent,
-  fps,
+  timeLabel,
   isHovered,
   onHover,
   onLeave,
@@ -57,7 +74,8 @@ function ScrubberCommentMarker({
   marker: ScrubberMarker
   side: 'a' | 'b'
   leftPercent: number
-  fps?: number | null
+  /** The comment's time as this side shows it. */
+  timeLabel: string
   isHovered: boolean
   onHover: () => void
   onLeave: () => void
@@ -91,7 +109,7 @@ function ScrubberCommentMarker({
       ref={markerRef}
       type="button"
       data-testid={`marker-${side}-${marker.id}`}
-      aria-label={`Comment by ${marker.authorName} at ${formatTimecode(marker.tc, fps ?? 24)}`}
+      aria-label={`Comment by ${marker.authorName} at ${timeLabel}`}
       className={cn(
         'absolute -translate-x-1/2 cursor-pointer pointer-events-auto rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
         side === 'a' ? 'top-0' : 'bottom-0',
@@ -144,7 +162,7 @@ function ScrubberCommentMarker({
               />
               <span className="text-xs font-medium text-white truncate">{marker.authorName}</span>
               <span className="ml-auto text-[10px] font-mono text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded">
-                {formatTimecode(marker.tc, fps ?? 24)}
+                {timeLabel}
               </span>
             </div>
             <p className="text-xs text-text-secondary line-clamp-2 leading-relaxed">
@@ -178,7 +196,8 @@ function OffsetStepper({ side, label, offset, fps, onOffsetChange }: {
 }
 
 export function CompareScrubber(props: CompareScrubberProps) {
-  const { t, total, isPlaying, fps, onToggle, onSeek, onStepFrame, markersA, markersB, timingA, timingB, onMarkerClick, onOffsetChange, labelA, labelB, onResetOffsets } = props
+  const { t, total, isPlaying, fps, onToggle, onSeek, onStepFrame, markersA, markersB, timingA, timingB, onMarkerClick, onOffsetChange, labelA, labelB, onResetOffsets, mediaTimingA, mediaTimingB, onSourceTimecodeChange } = props
+  const sourceTimecode = !!props.sourceTimecode
   const trackRef = React.useRef<HTMLDivElement>(null)
   const activePointerIdRef = React.useRef<number | null>(null)
   const [isDragging, setIsDragging] = React.useState(false)
@@ -310,7 +329,7 @@ export function CompareScrubber(props: CompareScrubberProps) {
               key={m.id}
               marker={m}
               side="a"
-              fps={fps}
+              timeLabel={sideTimecode(m.tc, mediaTimingA, fps, sourceTimecode)}
               leftPercent={markerPosition(m.tc, timingA, total) * 100}
               isHovered={hovered?.side === 'a' && hovered.id === m.id}
               onHover={() => setHovered({ side: 'a', id: m.id })}
@@ -327,7 +346,7 @@ export function CompareScrubber(props: CompareScrubberProps) {
               key={m.id}
               marker={m}
               side="b"
-              fps={fps}
+              timeLabel={sideTimecode(m.tc, mediaTimingB, fps, sourceTimecode)}
               leftPercent={markerPosition(m.tc, timingB, total) * 100}
               isHovered={hovered?.side === 'b' && hovered.id === m.id}
               onHover={() => setHovered({ side: 'b', id: m.id })}
@@ -338,7 +357,37 @@ export function CompareScrubber(props: CompareScrubberProps) {
         </div>
       </div>
 
-      <span className="font-mono text-[12px] tabular-nums text-text-secondary">{formatTimecode(t, fps ?? 24)}</span>
+      {sourceTimecode ? (
+        // Each side in its own timecode: the two files can start at different
+        // ones, so one shared figure would be true of neither.
+        <span
+          data-testid="compare-source-timecodes"
+          className="flex flex-col font-mono text-[11px] leading-tight tabular-nums text-text-secondary"
+        >
+          <span><span className="text-text-tertiary">{labelA}</span> {sideTimecode(localTime(t, timingA), mediaTimingA, fps, true)}</span>
+          <span><span className="text-text-tertiary">{labelB}</span> {sideTimecode(localTime(t, timingB), mediaTimingB, fps, true)}</span>
+        </span>
+      ) : (
+        <span className="font-mono text-[12px] tabular-nums text-text-secondary">{formatTimecode(t, fps ?? 24)}</span>
+      )}
+      {onSourceTimecodeChange && (
+        <button
+          type="button"
+          data-testid="compare-source-timecode-toggle"
+          role="switch"
+          aria-checked={sourceTimecode}
+          onClick={() => onSourceTimecodeChange(!sourceTimecode)}
+          title={sourceTimecode ? 'Showing each file\u2019s own timecode. Click to count from zero.' : 'Counting from zero. Click to show each file\u2019s own timecode.'}
+          className={cn(
+            'rounded border px-1.5 py-1 text-[10px] transition-colors',
+            sourceTimecode
+              ? 'border-accent/60 bg-accent/15 text-text-primary'
+              : 'border-border text-text-tertiary hover:bg-bg-hover',
+          )}
+        >
+          Source TC
+        </button>
+      )}
 
       <div className="flex items-center gap-2">
         <div className="flex flex-col gap-1">

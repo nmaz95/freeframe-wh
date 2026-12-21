@@ -194,6 +194,15 @@ class ProjectsViewPreferences(BaseModel):
     sort_direction: Literal["asc", "desc"] = "desc"
 
 
+class PlayerTimePreferences(BaseModel):
+    """How the player shows a time: the format, and for timecode whether it
+    counts from the file's embedded timecode or from zero."""
+    model_config = {"extra": "forbid"}
+
+    format: Literal["timecode", "standard", "frames"] = "timecode"
+    origin: Literal["source", "zero"] = "source"
+
+
 class PreferencesUpdate(BaseModel):
     """Schema-constrained preferences update.
 
@@ -210,4 +219,5 @@ class PreferencesUpdate(BaseModel):
     theme: _PreferenceString | None = None
     notifications: NotificationPreferences | None = None
     projects_view: ProjectsViewPreferences | None = None
+    player_time: PlayerTimePreferences | None = None
 

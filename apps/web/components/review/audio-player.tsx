@@ -12,9 +12,11 @@ import {
   ChevronUp,
   Check,
 } from 'lucide-react'
-import { cn, formatTime, formatTimecode, formatFrames } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import type { TimeFormat } from '@/lib/timecode'
+import { useTimeDisplay } from '@/hooks/use-time-display'
 import { api } from '@/lib/api'
-import { useReviewStore, type TimeFormat } from '@/stores/review-store'
+import { useReviewStore } from '@/stores/review-store'
 import { useReview } from '@/components/review/review-provider'
 import { ProgressBar } from './progress-bar'
 import type { Asset, AssetVersion, Comment } from '@/types'
@@ -35,7 +37,8 @@ interface AudioPlayerProps {
 }
 
 export function AudioPlayer({ asset, version, comments = [], className }: AudioPlayerProps) {
-  const { setPlayheadTime, seekTarget, timeFormat, setTimeFormat } = useReviewStore()
+  const { setPlayheadTime, seekTarget } = useReviewStore()
+  const { formatTime: displayTime, timeFormat, setTimeFormat } = useTimeDisplay()
   const [timeFormatOpen, setTimeFormatOpen] = React.useState(false)
   const timeFormatRef = React.useRef<HTMLDivElement>(null)
 
@@ -229,15 +232,6 @@ export function AudioPlayer({ asset, version, comments = [], className }: AudioP
   const handleSeek = (time: number) => {
     if (!wavesurferRef.current || duration <= 0) return
     wavesurferRef.current.seekTo(time / duration)
-  }
-
-  function displayTime(t: number): string {
-    switch (timeFormat) {
-      case 'frames': return formatFrames(t)
-      case 'standard': return formatTime(t)
-      case 'timecode': return formatTimecode(t)
-      default: return formatTimecode(t)
-    }
   }
 
   return (

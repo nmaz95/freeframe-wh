@@ -4,7 +4,8 @@ import * as React from 'react'
 import { Camera, ImageIcon, ImageUp, Loader2, RotateCcw } from 'lucide-react'
 
 import { api } from '@/lib/api'
-import { cn, formatTimecode } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import { useTimeDisplay } from '@/hooks/use-time-display'
 import { DotsMenu, MenuAction, MenuSeparator } from '@/components/shared/item-menu'
 import { useToast } from '@/components/shared/toast'
 import type { AssetVersion } from '@/types'
@@ -59,6 +60,7 @@ export function ThumbnailMenu({
   /** The player's touch size: its compact row uses 44px targets. */
   compact?: boolean
 }) {
+  const { formatTime } = useTimeDisplay()
   const toast = useToast()
   const [busy, setBusy] = React.useState(false)
   const fileInput = React.useRef<HTMLInputElement>(null)
@@ -79,7 +81,7 @@ export function ThumbnailMenu({
   const setFromFrame = () =>
     run(
       () => api.put<ThumbnailResponse>(base, { time_seconds: Math.max(0, currentTime) }),
-      `Thumbnail set to the frame at ${formatTimecode(currentTime)}`,
+      `Thumbnail set to the frame at ${formatTime(currentTime)}`,
     )
 
   const uploadImage = (file: File) => {
@@ -108,7 +110,7 @@ export function ThumbnailMenu({
         items={
           <>
             <MenuAction icon={Camera} onSelect={() => void setFromFrame()}>
-              Use current frame ({formatTimecode(currentTime)})
+              Use current frame ({formatTime(currentTime)})
             </MenuAction>
             <MenuAction icon={ImageUp} onSelect={() => fileInput.current?.click()}>
               Upload image…

@@ -28,7 +28,8 @@ import {
   Lock,
   Download,
 } from "lucide-react";
-import { cn, copyToClipboard, formatTime, formatRelativeTime } from "@/lib/utils";
+import { cn, copyToClipboard, formatRelativeTime } from "@/lib/utils";
+import { useTimeDisplay } from "@/hooks/use-time-display";
 import { useReviewStore } from "@/stores/review-store";
 import type { Asset } from "@/types";
 import type { CommentWithReplies } from "@/hooks/use-comments";
@@ -433,6 +434,7 @@ function CommentItem({
   onShowAnnotation,
 }: CommentItemProps) {
   const storeSeekTo = useReviewStore((s) => s.seekTo);
+  const { formatTime } = useTimeDisplay();
   const seekTo = onSeekToTimecode ?? storeSeekTo;
   const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation);
   const showAnnotation = onShowAnnotation ?? setActiveAnnotation;

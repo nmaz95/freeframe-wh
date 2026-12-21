@@ -14,10 +14,13 @@ import {
   Repeat,
   MoreHorizontal,
 } from "lucide-react";
-import { cn, formatTime, formatTimecode, formatFrames } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import type { TimeFormat } from "@/lib/timecode";
+import { useTimeDisplay } from "@/hooks/use-time-display";
+import { TimeOriginMenu } from "./time-origin-menu";
 import { renderedMediaBox } from "@/lib/media-frame";
 import { api } from "@/lib/api";
-import { useReviewStore, type TimeFormat } from "@/stores/review-store";
+import { useReviewStore } from "@/stores/review-store";
 import { useVideoPlayer } from "@/hooks/use-video-player";
 import { useShuttle } from "@/hooks/use-shuttle";
 import { useMediaQuery, MEDIA_SM } from "@/hooks/use-media-query";
@@ -153,14 +156,20 @@ export function VideoPlayer({
 
   const {
     isDrawingMode,
-    timeFormat,
-    setTimeFormat,
     setPlayheadTime,
     setActiveAnnotation,
     seekTarget,
     currentVersion,
   } = useReviewStore();
   const { registerPauseHandler, registerTogglePlayHandler } = useReview();
+  const {
+    formatTime: displayTime,
+    timeFormat,
+    setTimeFormat,
+    timeOrigin,
+    setTimeOrigin,
+    hasSourceTimecode,
+  } = useTimeDisplay();
   const [timeFormatOpen, setTimeFormatOpen] = useState(false);
   // The media's own width/height ratio, used to size the stage on a portrait
   // phone. 16/9 until `loadedmetadata` lands, so nothing jumps in the common
@@ -219,19 +228,6 @@ export function VideoPlayer({
     document.addEventListener("mousedown", handleClick);
     return () => document.removeEventListener("mousedown", handleClick);
   }, [timeFormatOpen]);
-
-  function displayTime(seconds: number): string {
-    switch (timeFormat) {
-      case "frames":
-        return formatFrames(seconds);
-      case "standard":
-        return formatTime(seconds);
-      case "timecode":
-        return formatTimecode(seconds);
-      default:
-        return formatTimecode(seconds);
-    }
-  }
 
   // Load the stream URL — reset immediately on asset OR version change so the old
   // video doesn't keep playing while the new URL is being fetched.
@@ -705,6 +701,16 @@ export function VideoPlayer({
                   )}
                 </button>
               ))}
+              {hasSourceTimecode && (
+                <TimeOriginMenu
+                  origin={timeOrigin}
+                  active={timeFormat === "timecode"}
+                  onSelect={(origin) => {
+                    setTimeOrigin(origin);
+                    setTimeFormatOpen(false);
+                  }}
+                />
+              )}
             </div>
           )}
         </div>

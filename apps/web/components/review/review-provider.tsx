@@ -13,6 +13,8 @@ import React, {
 import { api } from "@/lib/api";
 import { readGuestIdentity, shareRequest } from "@/lib/share-request";
 import { useReviewStore } from "@/stores/review-store";
+import { useTimeDisplayStore } from "@/stores/time-display-store";
+import { useTimeDisplaySync } from "@/hooks/use-time-display";
 import type { AssetResponse, AssetVersion, Comment } from "@/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -50,6 +52,21 @@ interface ReviewContextValue {
   registerTogglePlayHandler: (handler: () => void) => () => void;
 }
 
+/**
+ * A share link's versions come without their files, so what the player needs
+ * to show the file's own timecode arrives with the stream instead.
+ */
+function rememberStreamTiming(streamData: unknown) {
+  const data = streamData as
+    | { version_id?: unknown; fps?: unknown; start_timecode?: unknown }
+    | null;
+  if (!data || typeof data.version_id !== "string") return;
+  useTimeDisplayStore.getState().setVersionTiming(data.version_id, {
+    fps: typeof data.fps === "number" ? data.fps : null,
+    startTimecode: typeof data.start_timecode === "string" ? data.start_timecode : null,
+  });
+}
+
 // ─── Context ──────────────────────────────────────────────────────────────────
 
 const ReviewContext = createContext<ReviewContextValue | null>(null);
@@ -82,6 +99,9 @@ export function ReviewProvider({
 
   const { setCurrentAsset, setCurrentVersion, setPlayheadTime, currentVersion } =
     useReviewStore();
+
+  // The saved time format and origin, for every time this page prints.
+  useTimeDisplaySync();
 
   // Track whether component is still mounted to avoid state updates after unmount
   const mountedRef = useRef(true);
@@ -121,6 +141,7 @@ export function ReviewProvider({
           { headers },
         );
         const streamData = streamRes.ok ? await streamRes.json() : null;
+        rememberStreamTiming(streamData);
         // Build pseudo asset from available data
         data = {
           id: assetId,
@@ -325,6 +346,7 @@ export function ReviewProvider({
       .then((r) => (r.ok ? r.json() : null))
       .then((streamData) => {
         if (cancelled || !mountedRef.current || !streamData) return;
+        rememberStreamTiming(streamData);
         if (streamData.asset_type === "file") {
           // No stream to switch: only what the file view reads changes.
           streamedVersionRef.current = currentVersionId;

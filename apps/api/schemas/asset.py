@@ -23,8 +23,16 @@ class MediaFileResponse(BaseModel):
     height: Optional[int]
     duration_seconds: Optional[float]
     fps: Optional[float]
+    # The timecode embedded in the uploaded file (`HH:MM:SS:FF`, `;FF` for
+    # drop-frame), or null when it has none. The player counts from it.
+    start_timecode: Optional[str] = None
     sequence_order: Optional[int]
     model_config = {"from_attributes": True}
+
+    @field_validator("start_timecode", mode="before")
+    @classmethod
+    def _unread_or_absent_is_null(cls, value):
+        return value if isinstance(value, str) and value else None
 
 class AssetVersionResponse(BaseModel):
     id: uuid.UUID

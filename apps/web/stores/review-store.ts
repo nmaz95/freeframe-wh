@@ -2,7 +2,6 @@ import { create } from 'zustand'
 import type { Asset, AssetVersion } from '@/types'
 
 type DrawingTool = 'pen' | 'rectangle' | 'arrow' | 'line'
-export type TimeFormat = 'standard' | 'timecode' | 'frames'
 
 interface ReviewState {
   currentAsset: Asset | null
@@ -12,7 +11,6 @@ interface ReviewState {
   focusedCommentId: string | null
   pendingAnnotation: Record<string, unknown> | null
   activeAnnotation: Record<string, unknown> | null
-  timeFormat: TimeFormat
   isDrawingMode: boolean
   drawingTool: DrawingTool
   drawingColor: string
@@ -24,7 +22,6 @@ interface ReviewState {
   setFocusedCommentId: (id: string | null) => void
   setPendingAnnotation: (data: Record<string, unknown> | null) => void
   setActiveAnnotation: (data: Record<string, unknown> | null) => void
-  setTimeFormat: (format: TimeFormat) => void
   toggleDrawingMode: () => void
   setIsDrawingMode: (mode: boolean) => void
   setDrawingTool: (tool: DrawingTool) => void
@@ -41,7 +38,6 @@ const initialState = {
   focusedCommentId: null,
   pendingAnnotation: null,
   activeAnnotation: null,
-  timeFormat: 'timecode' as TimeFormat,
   isDrawingMode: false,
   drawingTool: 'pen' as DrawingTool,
   drawingColor: '#FF3B30',
@@ -81,10 +77,6 @@ export const useReviewStore = create<ReviewState>()((set) => ({
 
   setActiveAnnotation: (data: Record<string, unknown> | null) => {
     set({ activeAnnotation: data })
-  },
-
-  setTimeFormat: (format: TimeFormat) => {
-    set({ timeFormat: format })
   },
 
   toggleDrawingMode: () => {

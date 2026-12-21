@@ -1405,3 +1405,26 @@ def test_the_sweep_takes_its_assets_in_the_order_the_storage_page_does(ready_rac
     assert outcome == {"storage page": 200, "sweep": "ready"}
     for asset in (lower, higher):
         assert _race_state(ready_race, asset) == ("ready", False, [1, 3], None)
+
+
+def test_a_share_link_stream_carries_what_the_player_needs_for_the_files_timecode(client, db, w):
+    """A guest's versions come without their files, so the frame rate and the
+    timecode embedded in the file travel with the stream."""
+    from apps.api.models.asset import MediaFile
+
+    token = w.latest_only.token
+    media = db.query(MediaFile).filter(MediaFile.version_id == w.v2.id).one()
+
+    # Not read from the file yet.
+    body = client.get(f"/share/{token}/stream/{w.A.id}").json()
+    assert body["start_timecode"] is None
+
+    media.fps, media.start_timecode = 25.0, "01:02:30:00"
+    db.flush()
+    body = client.get(f"/share/{token}/stream/{w.A.id}").json()
+    assert (body["fps"], body["start_timecode"]) == (25.0, "01:02:30:00")
+
+    # Read, and the file has none: null, not the empty string.
+    media.start_timecode = ""
+    db.flush()
+    assert client.get(f"/share/{token}/stream/{w.A.id}").json()["start_timecode"] is None

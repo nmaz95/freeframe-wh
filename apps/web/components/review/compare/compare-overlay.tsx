@@ -20,6 +20,8 @@ import { VideoFrameConstraint } from '@/components/review/video-player'
 import { ImageFrameConstraint } from '@/components/review/image-frame-constraint'
 import { CommentPanel } from '@/components/review/comment-panel'
 import { CommentInput } from '@/components/review/comment-input'
+import { TimeDisplayScope } from '@/hooks/use-time-display'
+import { hasSourceTimecode, type MediaTiming } from '@/lib/timecode'
 import type { AssetResponse, AssetVersion } from '@/types'
 
 interface CompareOverlayProps {
@@ -77,10 +79,17 @@ const CompareCommentPanel = React.memo(function CompareCommentPanel({
   )
 })
 
-function mediaOf(v: AssetVersion | null | undefined): { fps?: number | null; duration_seconds?: number | null } {
+type CompareMedia = { fps?: number | null; duration_seconds?: number | null; start_timecode?: string | null }
+
+function mediaOf(v: AssetVersion | null | undefined): CompareMedia {
   // AssetVersion embeds media metadata as `files` (MediaFile[], types/index.ts);
-  // fps / duration_seconds live on the first entry.
-  return (v as { files?: Array<{ fps?: number | null; duration_seconds?: number | null }> })?.files?.[0] ?? {}
+  // fps / duration_seconds / start_timecode live on the first entry.
+  return (v as { files?: CompareMedia[] })?.files?.[0] ?? {}
+}
+
+/** One side's file as the timecode formatter wants it. */
+function mediaTimingOf(media: CompareMedia, fallbackFps: number | null): MediaTiming {
+  return { fps: media.fps ?? fallbackFps, startTimecode: media.start_timecode ?? null }
 }
 
 /** Fullscreen two-version compare. Chrome: select A, (image mode toggle), select B, close. */
@@ -198,6 +207,32 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
   const mediaA = mediaOf(left)
   const mediaB = mediaOf(right)
   const fps = mediaB.fps ?? mediaA.fps ?? null
+
+  // The compare view opens counting from zero, whatever the player's saved
+  // choice: the two versions can start at different timecodes, and "the same
+  // moment" in both is what is being compared. The scrubber's toggle switches
+  // to each file's own timecode; not saved, so the next compare opens at zero.
+  const [sourceTimecode, setSourceTimecode] = React.useState(false)
+  const mediaTimingA = React.useMemo(
+    () => mediaTimingOf(mediaA, fps),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mediaA.fps, mediaA.start_timecode, fps],
+  )
+  const mediaTimingB = React.useMemo(
+    () => mediaTimingOf(mediaB, fps),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mediaB.fps, mediaB.start_timecode, fps],
+  )
+  const canShowSourceTimecode = isVideo && (hasSourceTimecode(mediaTimingA) || hasSourceTimecode(mediaTimingB))
+  const showSourceTimecode = sourceTimecode && canShowSourceTimecode
+  const timeScopeA = React.useMemo(
+    () => ({ timing: mediaTimingA, origin: showSourceTimecode ? ('source' as const) : ('zero' as const) }),
+    [mediaTimingA, showSourceTimecode],
+  )
+  const timeScopeB = React.useMemo(
+    () => ({ timing: mediaTimingB, origin: showSourceTimecode ? ('source' as const) : ('zero' as const) }),
+    [mediaTimingB, showSourceTimecode],
+  )
 
   const [elemDur, setElemDur] = React.useState<{ a: number | null; b: number | null }>({ a: null, b: null })
 
@@ -502,6 +537,7 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
         {/* Left comment panel */}
         <aside className={cn('shrink-0 border-r border-border transition-all', panelAOpen ? 'w-80' : 'w-0 overflow-hidden')}>
           {panelAOpen && (
+            <TimeDisplayScope.Provider value={timeScopeA}>
             <div className="flex h-full flex-col">
               <CompareCommentPanel
                 assetId={asset.id}
@@ -548,6 +584,7 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
               />
               )}
             </div>
+            </TimeDisplayScope.Provider>
           )}
         </aside>
 
@@ -661,6 +698,10 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
                 timingA={timingA}
                 timingB={timingB}
                 onMarkerClick={handleMarkerClick}
+                mediaTimingA={mediaTimingA}
+                mediaTimingB={mediaTimingB}
+                sourceTimecode={showSourceTimecode}
+                onSourceTimecodeChange={canShowSourceTimecode ? setSourceTimecode : undefined}
                 labelA={badgeA}
                 labelB={badgeB}
                 onOffsetChange={(side, value) =>
@@ -770,6 +811,7 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
         {/* Right comment panel */}
         <aside className={cn('shrink-0 border-l border-border transition-all', panelBOpen ? 'w-80' : 'w-0 overflow-hidden')}>
           {panelBOpen && (
+            <TimeDisplayScope.Provider value={timeScopeB}>
             <div className="flex h-full flex-col">
               <CompareCommentPanel
                 assetId={asset.id}
@@ -816,6 +858,7 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
               />
               )}
             </div>
+            </TimeDisplayScope.Provider>
           )}
         </aside>
       </div>

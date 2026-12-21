@@ -54,7 +54,8 @@ import {
   CloudUpload,
 } from 'lucide-react'
 import Link from 'next/link'
-import { cn, formatTimecode } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import { useTimeDisplay } from '@/hooks/use-time-display'
 import { PoweredByBadge } from '@/components/shared/powered-by-badge'
 import { FileViewer } from '@/components/review/file-viewer'
 import { downloadAsset } from '@/lib/asset-download'
@@ -77,6 +78,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
   const { statuses, statusFor, rankOf } = useAssetStatuses()
   const { confirmStatusChange, statusConfirmDialog } = useStatusChangeConfirm()
   const { currentVersion, isDrawingMode, focusedCommentId, playheadTime, seekTo, setFocusedCommentId, setActiveAnnotation, setCurrentVersion } = useReviewStore()
+  const { formatTime: formatPlayerTime } = useTimeDisplay()
   // The thumbnail the menu last set or reset, by version: see videoPoster.
   const [posterAfterChange, setPosterAfterChange] = useState<PosterAfterChange | null>(null)
   const { user, isSuperAdmin } = useAuthStore()
@@ -1059,7 +1061,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
           // sheet's mini transport rather than leaving a dead play button.
           currentTime={
             asset.asset_type === 'video' || asset.asset_type === 'audio'
-              ? formatTimecode(playheadTime ?? 0)
+              ? formatPlayerTime(playheadTime ?? 0)
               : ''
           }
           lockedToCompose={isDrawingMode}

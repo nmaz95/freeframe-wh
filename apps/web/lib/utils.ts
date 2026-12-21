@@ -26,18 +26,23 @@ export function formatTime(seconds: number): string {
  * below its boundary in floating point (1.16 * 25 = 28.999…), and a plain floor
  * would label it as the frame before; the tolerance is far below one frame.
  */
-function frameIndex(seconds: number, fps: number): number {
+export function frameIndex(seconds: number, fps: number): number {
   return Math.floor(seconds * fps + 1e-3)
 }
 
 /**
- * Format seconds into SMPTE timecode "HH:MM:SS:FF" at 24fps
- * e.g. 83.5 → "00:01:23:12"
+ * Format seconds into SMPTE timecode "HH:MM:SS:FF", counted from zero.
+ * e.g. 83.5 at 24fps → "00:01:23:12"
+ *
+ * `fps` is the file's real rate. A fractional one (23.976, 29.97, 59.94) counts
+ * its frames at the real rate and labels them at the whole rate above it, as
+ * non-drop timecode does. For a file's own timecode see `lib/timecode.ts`.
  */
 export function formatTimecode(seconds: number, fps = 24): string {
+  const base = Math.max(1, Math.round(fps))
   const totalFrames = frameIndex(seconds, fps)
-  const frames = totalFrames % fps
-  const totalSeconds = Math.floor(totalFrames / fps)
+  const frames = totalFrames % base
+  const totalSeconds = Math.floor(totalFrames / base)
   const secs = totalSeconds % 60
   const mins = Math.floor(totalSeconds / 60) % 60
   const hrs = Math.floor(totalSeconds / 3600)

@@ -368,6 +368,9 @@ export interface MediaFile {
   height: number | null;
   duration_seconds: number | null;
   fps: number | null;
+  /** The timecode embedded in the uploaded file ("HH:MM:SS:FF", ";FF" for
+   *  drop-frame), null when it has none. Absent from an older server. */
+  start_timecode?: string | null;
   sequence_order: number | null;
   created_at: string;
 }

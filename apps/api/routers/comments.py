@@ -39,6 +39,7 @@ from packages.transcoder.input_policy import upload_input_args
 from ..models.share import ShareLink, ShareLinkActivity, ShareActivityAction, SharePermission
 from ..schemas.comment import (
     AnnotationResponse,
+    SourceTimecodeResponse,
     AttachmentResponse,
     AttachmentUploadRequest,
     AttachmentUploadResponse,
@@ -53,6 +54,13 @@ from ..schemas.comment import (
 )
 from ..services import s3_service
 from ..services import comment_export
+from ..services.source_timecode import (
+    NOT_EMBEDDED,
+    START_TC_RE as _START_TC_RE,
+    probe_source_timecode as _probe_source_timecode,
+    start_timecode_is_valid as _start_timecode_is_valid,
+    timebase_spec,
+)
 from ..services.branding_service import DEFAULT_ORG_NAME
 from ..services.guests import resolve_guest
 from ..services.versions import current_version
@@ -74,92 +82,11 @@ EXPORT_FORMATS = {
     "premiere_xml": ("application/xml", "xml"),
     "csv": ("text/csv; charset=utf-8", "csv"),
 }
-_START_TC_RE = re.compile(r"^\d{2}[:;]\d{2}[:;]\d{2}[:;]\d{2}$")
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
 _DEFAULT_EDL_START_TC = "01:00:00:00"
-
-
-def _start_timecode_is_valid(start_tc: str, spec) -> bool:
-    if not _START_TC_RE.fullmatch(start_tc):
-        return False
-    hh, mm, ss, ff = (int(part) for part in re.split(r"[:;]", start_tc))
-    return hh <= 23 and mm < 60 and ss < 60 and ff < spec.timebase
-
-
-def _probe_source_timecode(media_file: Optional[MediaFile], spec) -> Optional[str]:
-    raw_key = getattr(media_file, "s3_key_raw", None)
-    if not isinstance(raw_key, str) or not raw_key:
-        return None
-
-    try:
-        source_url = s3_service.generate_internal_presigned_get_url(raw_key, expires_in=300)
-        result = subprocess.run(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                *upload_input_args(),
-                "-show_entries",
-                "stream=codec_type:stream_tags=timecode:format_tags=timecode",
-                "-of",
-                "json",
-                source_url,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-    except Exception as exc:
-        log.warning(
-            "Could not probe embedded timecode for media file %s (%s)",
-            getattr(media_file, "id", None),
-            type(exc).__name__,
-        )
-        return None
-
-    if result.returncode != 0:
-        log.warning(
-            "ffprobe exited with status %s for media file %s",
-            result.returncode,
-            getattr(media_file, "id", None),
-        )
-        return None
-
-    try:
-        probe_data = json.loads(result.stdout)
-    except (json.JSONDecodeError, TypeError):
-        log.warning(
-            "ffprobe returned invalid JSON for media file %s",
-            getattr(media_file, "id", None),
-        )
-        return None
-
-    if not isinstance(probe_data, dict):
-        return None
-
-    candidates = []
-    streams = probe_data.get("streams")
-    if isinstance(streams, list):
-        for stream in streams:
-            if not isinstance(stream, dict) or stream.get("codec_type") != "video":
-                continue
-            tags = stream.get("tags")
-            if isinstance(tags, dict) and isinstance(tags.get("timecode"), str):
-                candidates.append(tags["timecode"])
-
-    format_data = probe_data.get("format")
-    if isinstance(format_data, dict):
-        tags = format_data.get("tags")
-        if isinstance(tags, dict) and isinstance(tags.get("timecode"), str):
-            candidates.append(tags["timecode"])
-
-    return next(
-        (candidate for candidate in candidates if _start_timecode_is_valid(candidate, spec)),
-        None,
-    )
 
 
 def _get_asset(db: Session, asset_id: uuid.UUID) -> Asset:
@@ -1004,6 +931,58 @@ def _no_markers_reason(rows: list, include_resolved: bool) -> str:
     return "This version has no timecoded comments to export."
 
 
+@router.get(
+    "/assets/{asset_id}/versions/{version_id}/source-timecode",
+    response_model=SourceTimecodeResponse,
+)
+def get_version_source_timecode(
+    asset_id: uuid.UUID,
+    version_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The timecode embedded in a version's uploaded file, read from the file.
+
+    Comments are timed from the start of the file. A cut exported from part of
+    a longer timeline starts at that part's timecode, which the export writes
+    into the file; with it a client such as the DaVinci Resolve panel
+    (`integrations/resolve`) puts each comment on its frame of that timeline.
+    Stored on the media file by the transcode (`start_timecode`); read from
+    the file here only for a row that has not been read yet.
+    """
+    asset = _get_asset(db, asset_id)
+    require_asset_access(db, asset, current_user)
+    version = db.query(AssetVersion).filter(
+        AssetVersion.id == version_id,
+        AssetVersion.asset_id == asset.id,
+        AssetVersion.deleted_at.is_(None),
+    ).first()
+    if not version:
+        raise HTTPException(status_code=404, detail="Version not found")
+    media_file = db.query(MediaFile).filter(MediaFile.version_id == version.id).first()
+    if media_file is None:
+        return SourceTimecodeResponse()
+    fps = media_file.fps
+    stored = media_file.start_timecode
+    if stored is not None:
+        return SourceTimecodeResponse(start_timecode=stored or None, fps=fps)
+    # Not read yet: a file uploaded before the column existed and not reached
+    # by the backfill. Read it now and keep the answer.
+    media_file_id = media_file.id
+    probe_source = SimpleNamespace(id=media_file_id, s3_key_raw=media_file.s3_key_raw)
+    # Release the read transaction before the network request.
+    db.commit()
+    probed = _probe_source_timecode(probe_source, timebase_spec(fps))
+    db.query(MediaFile).filter(
+        MediaFile.id == media_file_id, MediaFile.start_timecode.is_(None),
+    ).update(
+        {MediaFile.start_timecode: probed or NOT_EMBEDDED},
+        synchronize_session=False,
+    )
+    db.commit()
+    return SourceTimecodeResponse(start_timecode=probed, fps=fps)
+
+
 @router.get("/assets/{asset_id}/comments/export")
 def export_comments(
     asset_id: uuid.UUID,
@@ -1066,6 +1045,12 @@ def export_comments(
             )
         if format == "edl":
             probed_start_tc = None
+            stored_start_tc = getattr(media_file, "start_timecode", None)
+            if start_tc is None and isinstance(stored_start_tc, str):
+                # Already read from the file by the transcode or the backfill.
+                if stored_start_tc and _start_timecode_is_valid(stored_start_tc, spec):
+                    probed_start_tc = stored_start_tc
+                start_tc = probed_start_tc or _DEFAULT_EDL_START_TC
             if start_tc is None:
                 probe_source = None
                 if media_file is not None:

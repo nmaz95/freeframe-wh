@@ -1898,6 +1898,9 @@ def get_share_stream_url(
     if media_file.thumbnail_key:
         thumb_url = generate_presigned_get_url(media_file.thumbnail_key)
 
+    # NULL (not read yet) and "" (read, the file has none) both go out as null.
+    fps, start_timecode = media_file.fps, media_file.start_timecode
+
     return {
         "url": url,
         "asset_type": asset.asset_type.value,
@@ -1905,6 +1908,10 @@ def get_share_stream_url(
         "version_id": str(media_file.version_id) if media_file.version_id else None,
         "thumbnail_url": thumb_url,
         "duration_seconds": media_file.duration_seconds,
+        # What the player needs to show the file's own timecode: its frame
+        # rate and the timecode embedded in it, null when it has none.
+        "fps": fps if isinstance(fps, (int, float)) else None,
+        "start_timecode": start_timecode if isinstance(start_timecode, str) and start_timecode else None,
         # Only for a file that is not media, for its icon and its size line.
         "file_extension": _file_extension(asset, media_file),
         "file_size": media_file.file_size_bytes if asset.asset_type == AssetType.file else None,

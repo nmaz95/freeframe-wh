@@ -177,8 +177,18 @@ class MediaFile(Base):
     height: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     duration_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     fps: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    # The timecode embedded in the uploaded file, `HH:MM:SS:FF` (`;FF` for
+    # drop-frame): where on its source timeline the file starts. NULL is "not
+    # read yet", the empty string is "read, the file has none"; see
+    # `services/source_timecode.py`. Read through `source_timecode`.
+    start_timecode: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     sequence_order: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    @property
+    def source_timecode(self) -> Optional[str]:
+        """The file's embedded timecode, or None when it has none or is unread."""
+        return self.start_timecode or None
 
     @property
     def thumbnail_key(self) -> Optional[str]:

@@ -20,7 +20,7 @@ import { initialSheetState } from '@/components/review/sheet-state'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useLandscapeLayout } from '@/hooks/use-landscape-layout'
 import { useMediaTransport } from '@/hooks/use-media-transport'
-import { formatTimecode } from '@/lib/utils'
+import { useTimeDisplay } from '@/hooks/use-time-display'
 import type { SharePermission } from '@/types'
 import { fetchShareDownloadOptions, handleDownload } from './share-download'
 import { DownloadMenu } from '@/components/shared/download-menu'
@@ -118,6 +118,7 @@ function ShareReviewInner({
 }: any) {
   const { asset, versions, isLoading, comments, refetchComments, addComment, togglePlayback } = useReview()
   const { currentVersion, isDrawingMode, focusedCommentId, playheadTime } = useReviewStore()
+  const { formatTime: formatPlayerTime } = useTimeDisplay()
   // An asset opens on its comments: that pane is the reason an asset link
   // exists. The folder grid is the surface that starts closed. Below `md` the
   // sheet's peek band stands in for it, as on the project review page.
@@ -521,7 +522,7 @@ function ShareReviewInner({
           onTogglePlay={togglePlay}
           currentTime={
             asset.asset_type === 'video' || asset.asset_type === 'audio'
-              ? formatTimecode(playheadTime ?? 0)
+              ? formatPlayerTime(playheadTime ?? 0)
               : ''
           }
           lockedToCompose={isDrawingMode}

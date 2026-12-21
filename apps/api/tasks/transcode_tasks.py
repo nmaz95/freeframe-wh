@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 # Ensure the workspace root is on the path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
@@ -311,7 +312,29 @@ def _process_video(
         media_file.height = result.height
     if result.fps:
         media_file.fps = result.fps
+    _record_start_timecode(media_file)
     db.flush()
+
+
+def _record_start_timecode(media_file) -> None:
+    """Read the timecode embedded in the raw master and keep it on the row.
+
+    Best effort: nothing here may fail a transcode that has finished. A read
+    that fails leaves the column NULL ("not read yet"), so the backfill or the
+    first request for it tries again; a file that was read and has none gets
+    the empty string and is never probed again.
+    """
+    try:
+        from ..services.source_timecode import (
+            NOT_EMBEDDED, probe_source_timecode, timebase_spec,
+        )
+        found = probe_source_timecode(media_file, timebase_spec(media_file.fps))
+        media_file.start_timecode = found or NOT_EMBEDDED
+    except Exception:
+        log.warning(
+            "Could not read the embedded timecode of media file %s",
+            getattr(media_file, "id", None), exc_info=True,
+        )
 
 
 def _process_audio(db, asset, version, media_file, s3, output_prefix):
@@ -441,5 +464,60 @@ def backfill_media_metadata(self):
                 )
                 continue
         return {"updated": updated, "skipped": skipped}
+    finally:
+        db.close()
+
+
+@celery_app.task(bind=True)
+def backfill_media_start_timecode(self):
+    """One-off backfill: read the embedded timecode of videos uploaded before
+    `media_files.start_timecode` existed. Idempotent: only touches rows where
+    the column IS NULL, and a file with no timecode is marked as read."""
+    from ..services.source_timecode import (
+        NOT_EMBEDDED, probe_source_timecode, timebase_spec,
+    )
+
+    db = SessionLocal()
+    found = none = 0
+    try:
+        rows = (
+            db.query(MediaFile.id, MediaFile.s3_key_raw, MediaFile.fps)
+            .join(AssetVersion, MediaFile.version_id == AssetVersion.id)
+            .join(Asset, AssetVersion.asset_id == Asset.id)
+            .filter(
+                AssetVersion.processing_status == ProcessingStatus.ready,
+                AssetVersion.deleted_at.is_(None),
+                Asset.deleted_at.is_(None),
+                Asset.asset_type == AssetType.video,
+                MediaFile.start_timecode.is_(None),
+            )
+            .all()
+        )
+        # Release the read transaction before the network requests.
+        db.commit()
+        for row_id, raw_key, fps in rows:
+            # A probe that fails reads as "none" here too: the helper does not
+            # tell the two apart, and a file that cannot be probed today will
+            # not grow a timecode tomorrow.
+            timecode = probe_source_timecode(
+                SimpleNamespace(id=row_id, s3_key_raw=raw_key), timebase_spec(fps),
+            )
+            try:
+                db.query(MediaFile).filter(
+                    MediaFile.id == row_id, MediaFile.start_timecode.is_(None),
+                ).update(
+                    {MediaFile.start_timecode: timecode or NOT_EMBEDDED},
+                    synchronize_session=False,
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                log.warning("start-timecode backfill: could not save media_file %s", row_id, exc_info=True)
+                continue
+            if timecode:
+                found += 1
+            else:
+                none += 1
+        return {"with_timecode": found, "without": none}
     finally:
         db.close()

@@ -29,6 +29,8 @@ def _media_file(**overrides):
         thumbnail_key=None,
         original_filename="Hero Spot.mov",
         file_size_bytes=5_000_000_000,
+        fps=None,
+        start_timecode=None,
     )
     fields.update(overrides)
     return SimpleNamespace(**fields)

@@ -19,7 +19,8 @@ import {
   Globe,
   Lock,
 } from "lucide-react";
-import { cn, formatTime, formatTimecode, formatFrames } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { useTimeDisplay } from "@/hooks/use-time-display";
 import { useReviewStore } from "@/stores/review-store";
 import { useReview } from "./review-provider";
 import { useDrawing } from "@/hooks/use-drawing";
@@ -215,7 +216,6 @@ export function CommentInput({
     drawingTool,
     drawingColor,
     playheadTime: storePlayheadTime,
-    timeFormat,
     pendingAnnotation,
     toggleDrawingMode,
     setIsDrawingMode,
@@ -285,18 +285,7 @@ export function CommentInput({
   const canAnnotate = assetType !== "audio" && assetType !== "file" && !disableAnnotations;
   const hasTimecode = assetType === "video" || assetType === "audio";
 
-  function displayTime(seconds: number): string {
-    switch (timeFormat) {
-      case "frames":
-        return formatFrames(seconds);
-      case "standard":
-        return formatTime(seconds);
-      case "timecode":
-        return formatTimecode(seconds);
-      default:
-        return formatTimecode(seconds);
-    }
-  }
+  const { formatTime: displayTime } = useTimeDisplay();
   const hasAnnotation =
     !!(annotationData && Object.keys(annotationData).length > 0) ||
     // Only reflect the shared pending drawing for the pane that owns drawing —

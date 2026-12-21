@@ -32,6 +32,49 @@ describe('CompareScrubber', () => {
     expect(screen.getByText('00:00:10:00')).toBeInTheDocument()
   })
 
+  it('offers no source-timecode toggle when neither file has a timecode', () => {
+    render(<CompareScrubber {...base} />)
+    expect(screen.queryByTestId('compare-source-timecode-toggle')).toBeNull()
+  })
+
+  it('counts from zero until the toggle is on, then shows each side in its own timecode', () => {
+    const onSourceTimecodeChange = vi.fn()
+    const timings = {
+      mediaTimingA: { fps: 25, startTimecode: '01:00:00:00' },
+      mediaTimingB: { fps: 25, startTimecode: '02:00:00:00' },
+      onSourceTimecodeChange,
+    }
+    const { rerender } = render(<CompareScrubber {...base} {...timings} />)
+    expect(screen.getByText('00:00:10:00')).toBeInTheDocument()
+    expect(screen.queryByTestId('compare-source-timecodes')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('compare-source-timecode-toggle'))
+    expect(onSourceTimecodeChange).toHaveBeenCalledWith(true)
+
+    rerender(<CompareScrubber {...base} {...timings} sourceTimecode />)
+    const readout = screen.getByTestId('compare-source-timecodes')
+    // Transport at 10 s: side A is offset by 2 s, so it is 8 s into its file.
+    expect(readout).toHaveTextContent('v1 01:00:08:00')
+    expect(readout).toHaveTextContent('v2 02:00:10:00')
+    expect(screen.getByTestId('marker-a-c1')).toHaveAccessibleName('Comment by Maya Chen at 01:00:10:00')
+    expect(screen.getByTestId('marker-b-c2')).toHaveAccessibleName('Comment by Sam at 02:00:04:00')
+  })
+
+  it('leaves a side without a timecode counting from zero', () => {
+    render(
+      <CompareScrubber
+        {...base}
+        mediaTimingA={{ fps: 25, startTimecode: '01:00:00:00' }}
+        mediaTimingB={{ fps: 25, startTimecode: null }}
+        sourceTimecode
+        onSourceTimecodeChange={vi.fn()}
+      />,
+    )
+    const readout = screen.getByTestId('compare-source-timecodes')
+    expect(readout).toHaveTextContent('v1 01:00:08:00')
+    expect(readout).toHaveTextContent('v2 00:00:10:00')
+  })
+
   it('seeks on pointerdown, tracks the drag on pointermove, and finalizes on pointerup', () => {
     const onSeek = vi.fn()
     render(<CompareScrubber {...base} onSeek={onSeek} />)

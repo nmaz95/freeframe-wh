@@ -44,6 +44,17 @@ class AnnotationResponse(BaseModel):
     carousel_position: Optional[int]
     model_config = {"from_attributes": True}
 
+class SourceTimecodeResponse(BaseModel):
+    """The timecode a version's uploaded file starts at, as the file itself says.
+
+    `start_timecode` is `HH:MM:SS:FF` (`;` before the frames for drop-frame),
+    or null when the file carries none or it could not be read. An editing
+    tool uses it to put a comment, timed from the start of the file, back where
+    that frame sits in the timeline the file was exported from.
+    """
+    start_timecode: Optional[str] = None
+    fps: Optional[float] = None
+
 # ── Attachments ────────────────────────────────────────────────────────────────
 
 class AttachmentUploadRequest(BaseModel):
