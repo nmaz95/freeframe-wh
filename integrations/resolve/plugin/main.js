@@ -11,6 +11,7 @@ const { app, BrowserWindow, ipcMain, safeStorage } = require('electron');
 
 const { FreeFrameClient, discoverApiBase, normalizeServerUrl } = require('./lib/api');
 const { SettingsStore } = require('./lib/store');
+const bridge = require('./lib/resolve');
 
 // Must equal <Id> in manifest.xml.
 const PLUGIN_ID = 'com.freeframe.resolve';
@@ -45,24 +46,6 @@ async function getResolve() {
   resolveObj = await workflowIntegration.GetResolve();
   if (!resolveObj) throw new Error('DaVinci Resolve did not answer');
   return resolveObj;
-}
-
-/** What the panel shows about the open project, to prove the bridge works. */
-async function resolveInfo() {
-  const resolve = await getResolve();
-  const info = { version: await resolve.GetVersionString(), project: null, timeline: null };
-  const manager = await resolve.GetProjectManager();
-  const project = manager ? await manager.GetCurrentProject() : null;
-  if (!project) return info;
-  info.project = await project.GetName();
-  const timeline = await project.GetCurrentTimeline();
-  if (!timeline) return info;
-  info.timeline = {
-    name: await timeline.GetName(),
-    frameRate: await timeline.GetSetting('timelineFrameRate'),
-    startTimecode: await timeline.GetStartTimecode(),
-  };
-  return info;
 }
 
 // --------------------------------------------------------------- FreeFrame
@@ -107,6 +90,17 @@ function requireClient() {
   return client;
 }
 
+// The timecode each version's file starts at. A file never changes, so one
+// read per version lasts the session.
+const sourceTimecodes = new Map();
+
+async function sourceTimecode(assetId, versionId) {
+  if (!sourceTimecodes.has(versionId)) {
+    sourceTimecodes.set(versionId, await requireClient().sourceTimecode(assetId, versionId));
+  }
+  return sourceTimecodes.get(versionId);
+}
+
 // --------------------------------------------------------------------- IPC
 
 /** Errors lose their fields across IPC, so every handler answers an envelope. */
@@ -137,7 +131,59 @@ function registerHandlers() {
     return state();
   });
   handle('ff:projects', () => requireClient().listProjects());
-  handle('resolve:info', () => resolveInfo());
+  handle('ff:assets', async ({ projectId }) => {
+    const assets = await requireClient().listAssets(projectId);
+    // What has a timeline to put markers on.
+    return assets.filter((a) => a.asset_type === 'video' || a.asset_type === 'audio');
+  });
+  handle('ff:versions', ({ assetId }) => requireClient().listVersions(assetId));
+  handle('ff:comments', async ({ assetId, versionId }) => {
+    const comments = await requireClient().listComments(assetId, versionId);
+    // Each timed comment also as the open timeline's timecode, when there is one.
+    let info = null;
+    let offset = 0;
+    try {
+      info = (await bridge.timelineContext(await getResolve())).info;
+      offset = bridge.placement(info, await sourceTimecode(assetId, versionId)).offset;
+    } catch (err) {
+      info = null;
+    }
+    return comments.map((c) => ({
+      ...c,
+      timeline_timecode:
+        info && typeof c.timecode_start === 'number'
+          ? bridge.secondsToTimecode(info, c.timecode_start, offset)
+          : null,
+    }));
+  });
+  handle('ff:comment', async ({ assetId, versionId, body, atPlayhead, durationSeconds }) => {
+    const api = requireClient();
+    const seconds = atPlayhead
+      ? (await bridge.playhead(await getResolve(), await sourceTimecode(assetId, versionId), durationSeconds)).seconds
+      : null;
+    return api.createComment(assetId, versionId, body, seconds);
+  });
+  handle('ff:reply', ({ assetId, versionId, commentId, body }) =>
+    requireClient().replyToComment(assetId, versionId, commentId, body));
+  handle('ff:resolve', ({ assetId, versionId, commentId, resolved }) =>
+    requireClient().setResolved(assetId, versionId, commentId, resolved));
+
+  handle('resolve:info', async () => {
+    const info = await bridge.describe(await getResolve());
+    return { ...info, link: info.timeline ? store.getLink(info.timeline.id) : null };
+  });
+  handle('resolve:sync', async ({ link }) => {
+    const comments = await requireClient().listComments(link.assetId, link.versionId);
+    const result = await bridge.syncMarkers(
+      await getResolve(), comments, await sourceTimecode(link.assetId, link.versionId),
+    );
+    // Remembered per timeline, so the panel reopens on this version next time.
+    store.setLink(result.timeline.id, link);
+    return result;
+  });
+  handle('resolve:remove', async () => bridge.removeMarkers(await getResolve()));
+  handle('resolve:goto', async ({ assetId, versionId, seconds }) =>
+    bridge.goToSeconds(await getResolve(), seconds, await sourceTimecode(assetId, versionId)));
 }
 
 // ------------------------------------------------------------------ window

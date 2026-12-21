@@ -235,6 +235,64 @@ class FreeFrameClient {
   listProjects() {
     return this.request('GET', '/projects');
   }
+
+  /** Every asset of a project, whatever folder it is in. */
+  listAssets(projectId) {
+    return this.request('GET', `/projects/${projectId}/assets?folder_id=root&include_subfolders=true`);
+  }
+
+  /** An asset's versions, newest first, each with its files and `is_current`. */
+  listVersions(assetId) {
+    return this.request('GET', `/assets/${assetId}/versions`);
+  }
+
+  /**
+   * The timecode a version's uploaded file starts at ("01:02:30:00"), or null
+   * when the file has none, or the server is too old to say.
+   */
+  async sourceTimecode(assetId, versionId) {
+    try {
+      const body = await this.request('GET', `/assets/${assetId}/versions/${versionId}/source-timecode`);
+      return (body && body.start_timecode) || null;
+    } catch (err) {
+      if (err.status === 404 || err.status === 405) return null;
+      throw err;
+    }
+  }
+
+  /** A version's top-level comments, oldest first, replies nested. */
+  listComments(assetId, versionId) {
+    return this.request('GET', `/assets/${assetId}/comments?version_id=${versionId}`);
+  }
+
+  /** A new comment; `seconds` (into the cut) is left out for a general one. */
+  createComment(assetId, versionId, body, seconds = null) {
+    return this.request('POST', `/assets/${assetId}/comments`, {
+      version_id: versionId,
+      body,
+      ...(seconds === null ? {} : { timecode_start: seconds }),
+    });
+  }
+
+  replyToComment(assetId, versionId, commentId, body) {
+    return this.request('POST', `/assets/${assetId}/comments/${commentId}/replies`, {
+      version_id: versionId,
+      body,
+    });
+  }
+
+  /**
+   * Mark a comment resolved or open. The server only has a toggle, so this
+   * reads the comment's state first and toggles only when it differs: a
+   * repeated call, or one made after someone else resolved it, changes nothing.
+   */
+  async setResolved(assetId, versionId, commentId, resolved) {
+    const comments = await this.listComments(assetId, versionId);
+    const comment = comments.find((c) => c.id === commentId);
+    if (!comment) throw new FreeFrameError('That comment is no longer there', { status: 404 });
+    if (comment.resolved === resolved) return comment;
+    return this.request('POST', `/comments/${commentId}/resolve`);
+  }
 }
 
 module.exports = { FreeFrameClient, FreeFrameError, discoverApiBase, normalizeServerUrl };

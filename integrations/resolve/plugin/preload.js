@@ -11,7 +11,16 @@ const CHANNELS = [
   'ff:verify-code',
   'ff:logout',
   'ff:projects',
+  'ff:assets',
+  'ff:versions',
+  'ff:comments',
+  'ff:comment',
+  'ff:reply',
+  'ff:resolve',
   'resolve:info',
+  'resolve:sync',
+  'resolve:remove',
+  'resolve:goto',
 ];
 
 contextBridge.exposeInMainWorld('freeframe', {

@@ -204,3 +204,64 @@ test('the store keeps the token encrypted when it has a cipher, and the file own
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('setResolved toggles only when the server state differs', async () => {
+  let resolved = false;
+  let toggles = 0;
+  const srv = await fakeServer({
+    'POST /auth/login': () => [200, { access_token: 'a1', refresh_token: 'r1' }],
+    'GET /assets/as1/comments?version_id=v1': () => [200, [{ id: 'c1', resolved }]],
+    'POST /comments/c1/resolve': () => {
+      toggles += 1;
+      resolved = !resolved;
+      return [200, { id: 'c1', resolved }];
+    },
+  });
+  try {
+    const client = new FreeFrameClient({ apiBase: srv.url });
+    await client.login('ed@example.com', 'secret');
+    assert.equal((await client.setResolved('as1', 'v1', 'c1', true)).resolved, true);
+    // A retry, or a colleague who resolved it first: nothing is flipped back.
+    assert.equal((await client.setResolved('as1', 'v1', 'c1', true)).resolved, true);
+    assert.equal(toggles, 1);
+    await assert.rejects(client.setResolved('as1', 'v1', 'missing', true), (err) => err.status === 404);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('a comment at the playhead carries its seconds, a general one does not', async () => {
+  const srv = await fakeServer({
+    'POST /auth/login': () => [200, { access_token: 'a1', refresh_token: 'r1' }],
+    'POST /assets/as1/comments': (req, body) => [201, body],
+    'POST /assets/as1/comments/c1/replies': (req, body) => [201, body],
+  });
+  try {
+    const client = new FreeFrameClient({ apiBase: srv.url });
+    await client.login('ed@example.com', 'secret');
+    assert.deepEqual(await client.createComment('as1', 'v1', 'too dark', 2.48), {
+      version_id: 'v1', body: 'too dark', timecode_start: 2.48,
+    });
+    assert.deepEqual(await client.createComment('as1', 'v1', 'nice'), { version_id: 'v1', body: 'nice' });
+    assert.deepEqual(await client.replyToComment('as1', 'v1', 'c1', 'done'), { version_id: 'v1', body: 'done' });
+  } finally {
+    await srv.close();
+  }
+});
+
+test('sourceTimecode reads the file\'s start, and a server without the route answers null', async () => {
+  const srv = await fakeServer({
+    'POST /auth/login': () => [200, { access_token: 'a1', refresh_token: 'r1' }],
+    'GET /assets/as1/versions/v1/source-timecode': () => [200, { start_timecode: '01:02:30:00', fps: 25 }],
+    'GET /assets/as1/versions/v2/source-timecode': () => [200, { start_timecode: null, fps: 25 }],
+  });
+  try {
+    const client = new FreeFrameClient({ apiBase: srv.url });
+    await client.login('ed@example.com', 'secret');
+    assert.equal(await client.sourceTimecode('as1', 'v1'), '01:02:30:00');
+    assert.equal(await client.sourceTimecode('as1', 'v2'), null);
+    assert.equal(await client.sourceTimecode('as1', 'old-server'), null);
+  } finally {
+    await srv.close();
+  }
+});

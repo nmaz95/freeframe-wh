@@ -44,10 +44,45 @@
   <main id="view-projects" hidden>
     <div class="section-head">
       <h2>Projects</h2>
-      <button id="reload" type="button" class="link">Reload</button>
+      <button id="projects-reload" type="button" class="link">Reload</button>
     </div>
     <p id="projects-status" class="muted" hidden></p>
-    <ul id="projects"></ul>
+    <ul id="projects" class="rows"></ul>
+  </main>
+
+  <main id="view-assets" hidden>
+    <div class="section-head">
+      <button id="assets-back" type="button" class="link">‹ Projects</button>
+      <button id="assets-reload" type="button" class="link">Reload</button>
+    </div>
+    <h2 id="assets-title"></h2>
+    <input id="assets-filter" type="search" placeholder="Filter by name" aria-label="Filter assets by name">
+    <p id="assets-status" class="muted" hidden></p>
+    <ul id="assets" class="rows"></ul>
+  </main>
+
+  <main id="view-review" hidden>
+    <div class="section-head">
+      <button id="review-back" type="button" class="link">‹ Assets</button>
+      <button id="review-reload" type="button" class="link">Reload</button>
+    </div>
+    <div class="review-title">
+      <strong id="review-name"></strong>
+      <select id="review-version" aria-label="Version"></select>
+    </div>
+    <div class="toolbar">
+      <button id="sync" type="button">Sync markers</button>
+      <button id="remove" type="button" class="secondary">Remove markers</button>
+    </div>
+    <p id="review-status" class="muted" role="status" hidden></p>
+    <ul id="comments" class="comments"></ul>
+    <form id="composer">
+      <textarea id="composer-body" rows="2" placeholder="Add a comment" aria-label="New comment" required></textarea>
+      <div class="composer-row">
+        <label class="check"><input id="composer-playhead" type="checkbox" checked> At the playhead</label>
+        <button id="composer-send" type="submit">Comment</button>
+      </div>
+    </form>
   </main>
 
   <footer>

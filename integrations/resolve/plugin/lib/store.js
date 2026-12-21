@@ -57,6 +57,19 @@ class SettingsStore {
     }
   }
 
+  /** The asset version a Resolve timeline was last synced with, or null. */
+  getLink(timelineId) {
+    const { links } = this._read();
+    return (timelineId && links && links[timelineId]) || null;
+  }
+
+  setLink(timelineId, link) {
+    if (!timelineId) return;
+    const data = this._read();
+    data.links = { ...(data.links || {}), [timelineId]: link };
+    this._write(data);
+  }
+
   setRefreshToken(token) {
     const data = this._read();
     if (!token) {
