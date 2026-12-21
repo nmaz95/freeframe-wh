@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+  <title>FreeFrame</title>
+  <link rel="stylesheet" href="css/panel.css">
+</head>
+<body>
+  <header>
+    <h1>FreeFrame</h1>
+    <div id="account" hidden>
+      <span id="account-name"></span>
+      <button id="logout" type="button" class="link">Sign out</button>
+    </div>
+  </header>
+
+  <p id="notice" role="status" hidden></p>
+
+  <main id="view-loading">
+    <p class="muted">Loading…</p>
+  </main>
+
+  <main id="view-login" hidden>
+    <form id="login-form">
+      <label>Server
+        <input id="server" type="text" placeholder="freeframe.example.com" autocomplete="url" spellcheck="false" required>
+      </label>
+      <label>Email
+        <input id="email" type="email" autocomplete="username" required>
+      </label>
+      <label id="password-row">Password
+        <input id="password" type="password" autocomplete="current-password">
+      </label>
+      <label id="code-row" hidden>Code from the email
+        <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code">
+      </label>
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button id="login-submit" type="submit">Sign in</button>
+      <button id="login-mode" type="button" class="link">Sign in with an emailed code</button>
+    </form>
+  </main>
+
+  <main id="view-projects" hidden>
+    <div class="section-head">
+      <h2>Projects</h2>
+      <button id="projects-reload" type="button" class="link">Reload</button>
+    </div>
+    <p id="projects-status" class="muted" hidden></p>
+    <ul id="projects" class="rows"></ul>
+  </main>
+
+  <main id="view-assets" hidden>
+    <div class="section-head">
+      <button id="assets-back" type="button" class="link">‹ Projects</button>
+      <button id="assets-reload" type="button" class="link">Reload</button>
+    </div>
+    <h2 id="assets-title"></h2>
+    <input id="assets-filter" type="search" placeholder="Filter by name" aria-label="Filter assets by name">
+    <p id="assets-status" class="muted" hidden></p>
+    <ul id="assets" class="rows"></ul>
+  </main>
+
+  <main id="view-review" hidden>
+    <div class="section-head">
+      <button id="review-back" type="button" class="link">‹ Assets</button>
+      <button id="review-reload" type="button" class="link">Reload</button>
+    </div>
+    <div class="review-title">
+      <strong id="review-name"></strong>
+      <select id="review-version" aria-label="Version"></select>
+    </div>
+    <div class="toolbar">
+      <button id="sync" type="button">Sync markers</button>
+      <button id="remove" type="button" class="secondary">Remove markers</button>
+    </div>
+    <p id="review-status" class="muted" role="status" hidden></p>
+    <ul id="comments" class="comments"></ul>
+    <form id="composer">
+      <textarea id="composer-body" rows="2" placeholder="Add a comment" aria-label="New comment" required></textarea>
+      <div class="composer-row">
+        <label class="check"><input id="composer-playhead" type="checkbox" checked> At the playhead</label>
+        <button id="composer-send" type="submit">Comment</button>
+      </div>
+    </form>
+  </main>
+
+  <footer>
+    <span id="resolve-status" class="muted">Connecting to DaVinci Resolve…</span>
+  </footer>
+
+  <script src="js/panel.js"></script>
+</body>
+</html>
